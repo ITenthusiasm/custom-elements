@@ -12,11 +12,22 @@ const attrs = Object.freeze({
 class PseudoBackdrop extends HTMLElement {
   #internals = this.attachInternals();
   /** @type {Document | ShadowRoot | null} */ #root = null;
+
+  // TODO|Consider: Using `PseudoBackdrop[]` instead of `number` MIGHT be more reliable (or easier to reason about).
   /**
    * @type {WeakMap<Document | ShadowRoot, number>} Tracks the Root Nodes to which the {@link PseudoBackdrop} has attached
    * its `toggle` event listener. Each root points to the number of {@link PseudoBackdrop} instances registered with it.
    */
   static #registeredRoots = new WeakMap();
+
+  /**
+   * @type {WeakMap<Document, PseudoBackdrop[]>} Tracks all of the backdrops which are open in a given {@link Document}.
+   * Backdrops are ordered by when they were opened, with the most-recently opened backdrop appearing last in the list.
+   *
+   * **_Ideally_**, if developers follow the [README guidelines](./README.md), then any given array of Open Backdrops
+   * _should_ always have length 1; but developers aren't guaranteed to follow our guidelines.
+   */
+  static #openBackdrops = new WeakMap();
 
   /** @type {HTMLElement | null} The element which was `toggled` open to reveal the {@link PseudoBackdrop} */
   #lastPseudoPopover = null;
@@ -24,9 +35,31 @@ class PseudoBackdrop extends HTMLElement {
   /** @type {HTMLElement | null} The element which the `#lastPseudoPopover` wanted to elevate alongside itself */
   #lastElevatedSibling = null;
 
+  static get observedAttributes() {
+    return /** @type {const} */ (["autoclose"]);
+  }
+
   constructor() {
     super();
     this.#internals.role = "none";
+  }
+
+  /**
+   * @param {typeof PseudoBackdrop.observedAttributes[number]} name
+   * @param {string | null} oldValue
+   * @param {string | null} newValue
+   * @returns {void}
+   */
+  attributeChangedCallback(name, oldValue, newValue) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Useful for reordering or clarifying intent
+    if (name === "autoclose") {
+      if ((oldValue == null) === (newValue == null)) return;
+      if (this.autoClose && PseudoBackdrop.#openBackdrops.get(this.ownerDocument)?.includes(this))
+        this.#registerAutoCloseListeners();
+      else if (!this.autoClose) this.#unregisterAutoCloseListeners();
+
+      return; // eslint-disable-line no-useless-return -- I want code in this callback to be easily moved around
+    }
   }
 
   /** "On Mount" for Custom Elements @returns {void} */
@@ -54,6 +87,33 @@ class PseudoBackdrop extends HTMLElement {
     if (this.#lastPseudoPopover) PseudoBackdrop.#demote(this);
     this.removeAttribute(attrs["data-open"]);
     this.#root = null;
+  }
+
+  /**
+   * Registers the event listeners needed to support the backdrop's {@link autoClose} feature.
+   *
+   * **Should always and only be called _at the moment the backdrop is opened_**
+   * (or as needed in the {@link attributeChangedCallback}).
+   * @returns {void}
+   */
+  #registerAutoCloseListeners() {
+    this.addEventListener("click", PseudoBackdrop.#handleClick, { passive: true });
+    this.ownerDocument.addEventListener("keydown", PseudoBackdrop.#handleKeydown, { passive: true });
+  }
+
+  /**
+   * Unregisters the event listeners needed to support the backdrop's {@link autoClose} feature.
+   *
+   * **Should always and only be called _when the backdrop closes_**
+   * (or as needed in the {@link attributeChangedCallback}).
+   * **Requires the `PseudoBackdrop.#openBackdrops` to be up-to-date.**
+   * @returns {void}
+   */
+  #unregisterAutoCloseListeners() {
+    this.removeEventListener("click", PseudoBackdrop.#handleClick);
+
+    if (PseudoBackdrop.#openBackdrops.get(this.ownerDocument)?.some((b) => b.autoClose)) return;
+    this.ownerDocument.removeEventListener("keydown", PseudoBackdrop.#handleKeydown);
   }
 
   /**
@@ -120,8 +180,20 @@ class PseudoBackdrop extends HTMLElement {
     const pseudoPopover = /** @type {HTMLElement} */ (backdrop.#lastPseudoPopover);
     const elevatedSibling = backdrop.#lastElevatedSibling;
 
+    // Elevate relevant elements
     pseudoPopover.style.zIndex = /** @satisfies {CSSInfinity} */ ("calc(infinity)");
     if (elevatedSibling) elevatedSibling.style.zIndex = /** @satisfies {CSSInfinity} */ ("calc(infinity)");
+
+    // Track open backdrops
+    let backdropsInDocument = PseudoBackdrop.#openBackdrops.get(backdrop.ownerDocument);
+    if (backdropsInDocument && !backdropsInDocument.includes(backdrop)) backdropsInDocument.push(backdrop);
+    else if (!backdropsInDocument) {
+      backdropsInDocument = [backdrop];
+      PseudoBackdrop.#openBackdrops.set(backdrop.ownerDocument, backdropsInDocument);
+    }
+
+    // Register auto-closure if needed
+    if (backdrop.autoClose) backdrop.#registerAutoCloseListeners();
   }
 
   /**
@@ -151,13 +223,25 @@ class PseudoBackdrop extends HTMLElement {
     const pseudoPopover = /** @type {HTMLElement} */ (backdrop.#lastPseudoPopover);
     const elevatedSibling = backdrop.#lastElevatedSibling;
 
+    // De-elevate relevant elements
     pseudoPopover.style.zIndex = "";
     if (elevatedSibling) elevatedSibling.style.zIndex = "";
     if (elevatedSibling?.getAttribute("style") === "") elevatedSibling.removeAttribute("style");
     if (pseudoPopover.getAttribute("style") === "") pseudoPopover.removeAttribute("style");
 
+    // Dissociate backdrop from any elevated elements
     backdrop.#lastPseudoPopover = null;
     backdrop.#lastElevatedSibling = null;
+
+    // Untrack backdrop
+    const backdropsInDocument = PseudoBackdrop.#openBackdrops.get(backdrop.ownerDocument);
+    if (backdropsInDocument) {
+      const index = backdropsInDocument.findIndex((b) => b === backdrop);
+      if (index >= 0) backdropsInDocument.splice(index, 1);
+    }
+
+    // Unregister auto-closure
+    backdrop.#unregisterAutoCloseListeners();
   }
 
   /**
@@ -180,6 +264,68 @@ class PseudoBackdrop extends HTMLElement {
   set animates(value) {
     if (value == null) this.removeAttribute("animates");
     else this.setAttribute("animates", value);
+  }
+
+  /**
+   * Indicates that the backdrop should automatically be closed when it is clicked, or when the `Escape` key is pressed.
+   * @returns {boolean}
+   */
+  get autoClose() {
+    return this.hasAttribute("autoclose");
+  }
+
+  set autoClose(value) {
+    this.toggleAttribute("autoclose", value);
+  }
+
+  /**
+   * Closes an {@link autoClose} `PseudoBackdrop` when it is clicked.
+   * @param {MouseEvent} event
+   * @returns {void}
+   */
+  static #handleClick(event) {
+    const backdrop = /** @type {PseudoBackdrop} */ (event.currentTarget);
+    if (backdrop.hasAttribute(attrs["data-open"])) backdrop.#toggleClosed();
+  }
+
+  /**
+   * Closes the most-recently opened `PseudoBackdrop` when `Escape` is pressed if it supports {@link autoClose}-ing.
+   * @param {KeyboardEvent} event
+   * @returns {void}
+   */
+  static #handleKeydown(event) {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    const ownerDocument = /** @type {Document} */ (event.currentTarget);
+
+    const backdrops = /** @type {PseudoBackdrop[]} */ (PseudoBackdrop.#openBackdrops.get(ownerDocument));
+    const lastOpenedBackdrop = backdrops.at(-1);
+    if (!lastOpenedBackdrop?.autoClose) return;
+    if (lastOpenedBackdrop.hasAttribute(attrs["data-open"])) lastOpenedBackdrop.#toggleClosed();
+  }
+
+  /**
+   * Attempts to close the backdrop's currently-owning "Pseudo Popover" natively.
+   * Otherwise, forcefully dispatches a closing `toggle` event on it.
+   *
+   * **WARNING**: This method should **_only_** be called from the {@link PseudoBackdrop}'s `autoclose` event listeners.
+   * @returns {void}
+   */
+  #toggleClosed() {
+    const popover = /** @type {HTMLElement} */ (this.#lastPseudoPopover);
+
+    // Let browsers handle native `popover`s
+    if (Object.hasOwn(HTMLElement.prototype, "popover") && popover.popover) return;
+
+    // Let browsers handle `<dialog>` light dismissal when possible, and ignore modals
+    if (popover instanceof HTMLDialogElement) {
+      if (popover.matches(":modal")) return;
+      if (Object.hasOwn(HTMLDialogElement.prototype, "closedBy") && popover.closedBy === "any") return;
+
+      return typeof popover.requestClose === "function" ? popover.requestClose() : popover.close();
+    }
+
+    const toggleState = /** @satisfies {Record<string, ToggleState>} */ ({ newState: "closed", oldState: "open" });
+    popover.dispatchEvent(new ToggleEvent("toggle", toggleState));
   }
 }
 

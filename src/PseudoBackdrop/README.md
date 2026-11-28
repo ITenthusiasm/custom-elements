@@ -6,7 +6,7 @@
 >
 > When we wrote this component, we had _very_ specific use cases in mind. We've tried to implement the component to handle use cases which are slightly broader than the original ones. But nonetheless, the component is still fairly rigid, and it _will_ break unless it is used exactly as required in this document.
 >
-> More insights on how/why the component was designed can be found at [_PseudoBackdrop: Architecture_](https://github.com/ITenthusiasm/custom-elements/tree/main/src/PseudoBackdrop/docs/extras/architecture.md) and [_PseudoBackdrop: Won't Fix_](https://github.com/ITenthusiasm/custom-elements/tree/main/src/PseudoBackdrop/docs/extras/wont-fix.md).
+> More insights on how/why the component was designed can be found at [_PseudoBackdrop: Architecture_](https://github.com/ITenthusiasm/custom-elements/tree/main/src/PseudoBackdrop/docs/extras/architecture.md), [_PseudoBackdrop: Design Decisions_](https://github.com/ITenthusiasm/custom-elements/tree/main/src/PseudoBackdrop/docs/extras/design-decisions.md) and [_PseudoBackdrop: Won't Fix_](https://github.com/ITenthusiasm/custom-elements/tree/main/src/PseudoBackdrop/docs/extras/wont-fix.md).
 
 The `PseudoBackdrop` is a Custom Element which serves as a backdrop for elevated elements. You can think of it as an alternative to the [`::backdrop`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors/::backdrop) pseudo-element, but with the ability to promote two elements to a higher layer rather than only one. It does this by applying a high [`z-index`](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/z-index) to the elevated element(s) instead of placing them in the [Top Layer](https://developer.mozilla.org/en-US/docs/Glossary/Top_layer).
 
@@ -157,10 +157,6 @@ When a "toggleable" element which identifies a valid `PseudoBackdrop` (via `data
 
 This is the main reason to use `PseudoBackdrop`. Again, if you don't need to satisfy this use case, then `::backdrop` is likely a better fit.
 
-### Closing the "toggleable" Element on Backdrop `click`
-
-The `PseudoBackdrop` _does not_ attempt to close the "toggleable" element referencing it when clicked, as this behavior is not desired in all circumstances. If you want this behavior, you must add the necessary `click` event listener(s) yourself.
-
 ## API
 
 This section describes the attributes, properties, and events associated with the `PseudoBackdrop` Custom Element.
@@ -223,6 +219,29 @@ As a Custom Element, the `PseudoBackdrop` supports all of the [global attributes
       </dd>
     </dl>
   </dd>
+
+  <dt id="attributes-autoclose">
+    <a href="#attributes-autoclose"><code>autoclose</code></a>
+  </dt>
+  <dd>
+    <p>
+      A boolean attribute which enables Auto Closure. When this feature is turned on, the backdrop will automatically attempt to close itself when it is clicked, or when a user presses the <code>Escape</code> key. This emulates the browser's <a href="https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using#auto_state_and_light_dismiss">light dismiss</a> feature.
+    </p>
+    <p>
+      Note that native Popovers already support light dismissal as long as they are not manual, as do native <code>&lt;dialog&gt;</code>s having the <a href="https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog#closedby"><code>[closedby="any"]</code></a> attribute. Therefore, the backdrop's <code>autoclose</code> feature is redundant for these elements and <em>should not</em> be used in conjunction with them. Custom Elements which already support light dismissal (including the dispatch of a <code>toggle</code> event when closed) also fall into this category. The <a href="../MenuElement/README.md"><code>&lt;menu-element&gt;</code></a> is an example of such an element.
+    </p>
+    <p>
+      It is fine to use the <code>autoclose</code> feature with a <code>&lt;dialog&gt;</code> element if you want to emulate light dismissal in browsers that don't yet support the <code>closedby</code> attribute. However, <code>:modal</code> <code>&lt;dialog&gt;</code>s are intentionally exempt from this feature, as are <code>manual</code> popovers.
+    </p>
+    <p>
+      If the backdrop is activated by an element which <em>isn't</em> a native Popover or <code>&lt;dialog&gt;</code> (e.g., a Custom Disclosure Widget), then it <em>will not</em> close the "toggleable" element automatically. Instead, it will manually dispatch a closing <code>toggle</code> event (<code>newState: "closed"</code>) on the element. To <em>truly</em> close this element, you <em>must</em> listen for the closing <code>toggle</code> event and <em>manually</em> execute the closing logic yourself (e.g., by setting <code>controllingButton.ariaExpanded = "false"</code>). The backdrop cannot do this for you because it isn't guaranteed to know the opening/closing mechanism for the "toggleable" element. To get an idea of some possible ways to handle this, see the end of <a href="https://github.com/ITenthusiasm/custom-elements/tree/main/src/PseudoBackdrop/docs/extras/architecture.md#3-the-pseudobackdrop-should-make-light-dismissal-easy"><em>PseudoBackdrop: Architecture | The <code>PseudoBackdrop</code> Should Make Light Dismissal Easy</em></a>.
+    </p>
+    <blockquote>
+      <p>
+        <strong>WARNING: Redundantly dispatching a closing <code>toggle</code> event on a "toggleable" element whose associated backdrop is already toggled closed is forbidden.</strong> For elements that inherently support light dismissal, this matter is not a concern. But for a Custom Disclosure Widget, this means that your "manual closing logic" should never dispatch additional <code>toggle</code> events.
+      </p>
+    </blockquote>
+  </dd>
 </dl>
 
 ### Properties
@@ -236,6 +255,15 @@ As a Custom Element, the `PseudoBackdrop` inherits all of the methods and proper
   <dd>
     <p>
       Reflects the <a href="#attributes-animates"><code>animates</code></a> attribute. Type is <code>"both" | "forwards" | "backwards" | "none"</code>.
+    </p>
+  </dd>
+
+  <dt id="properties-autoClose">
+    <a href="#properties-autoClose"><code>autoClose</code></a>
+  </dt>
+  <dd>
+    <p>
+      A <code>boolean</code> property which reflects the value of the <a href="#attributes-autoclose"><code>autoclose</code></a> attribute.
     </p>
   </dd>
 </dl>

@@ -139,6 +139,10 @@ function createPseudoBackdropStyles(options?: RenderOptions): string {
 
   return `
     <style>
+      button {
+        position: relative;
+      }
+
       ${tagName} {
         position: fixed;
         inset: 0;
@@ -1203,6 +1207,542 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
               await expect(backdrop).toHaveJSProperty("animates", "both");
             });
           }
+        });
+      });
+
+      it.describe("autoClose (Property)", () => {
+        /* -------------------- `autoClose` Helper Functions -------------------- */
+        /**
+         * Registers a Custom Element that functions as a Custom Disclosure Widget on the provided {@link page}.
+         *
+         * Only call this function once per page.
+         *
+         * @example
+         * await addCustomWidgetSupportTo(page);
+         * await renderHTMLTo(page)`
+         *   <custom-disclosure-widget>
+         *     <button slot="button">Toggle Widget</button>
+         *     <pseudo-backdrop id="my-backdrop" slot="backdrop"></pseudo-backdrop>
+         *     <div slot="content">My Toggled Content</div>
+         *   </custom-disclosure-widget>
+         * `;
+         */
+        function addCustomWidgetSupportTo(page: Page) {
+          return page.evaluate(() => {
+            /**
+             * Enhances an {@link HTMLButtonElement}, a {@link PseudoBackdrop}, and a generic collection of content
+             * to work together as a Custom Disclosure Widget with toggleable content. All 3 parts are required for
+             * this Custom Element to function properly.
+             *
+             * This Custom Element is expected to be used for **_all_** tests surrounding Custom Disclosure Widgets.
+             */
+            class CustomDisclosureWidget extends HTMLElement {
+              #internals = this.attachInternals();
+              #shadowRoot = this.attachShadow({ mode: "closed" });
+              #button: HTMLButtonElement | undefined;
+              #backdrop: PseudoBackdrop | undefined;
+              #widget: HTMLDivElement | undefined;
+
+              constructor() {
+                super();
+                this.#internals.role = "none";
+
+                this.#shadowRoot.innerHTML = `
+                  <style>
+                    :host {
+                      position: relative;
+                      display: block;
+                      min-width: 200px;
+                    }
+
+                    /* NOTE: \`:host(:has())\` is not yet supported in all major browsers (2026-11-11) */
+                    :host(:has(> button:not([aria-expanded="${true}"]))) > slot[name="content"] {
+                      display: none;
+                    }
+
+                    ::slotted([slot="button"]), ::slotted([slot="content"]) {
+                      position: relative;
+                    }
+                  </style>
+
+                  <slot name="button"></slot>
+                  <slot name="backdrop"></slot>
+                  <slot name="content"></slot>
+                `;
+
+                this.#shadowRoot.addEventListener("slotchange", CustomDisclosureWidget.#handleSlotchange);
+              }
+
+              connectedCallback() {
+                this.setAttribute("role", "none");
+                this.#button?.addEventListener("click", CustomDisclosureWidget.#handleClick);
+                this.#widget?.addEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+              }
+
+              disconnectedCallback() {
+                this.#button?.removeEventListener("click", CustomDisclosureWidget.#handleClick);
+                this.#widget?.removeEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+              }
+
+              static #handleClick(event: MouseEvent) {
+                const button = event.currentTarget as HTMLButtonElement;
+                const host = button.parentElement as CustomDisclosureWidget;
+
+                const expanded = button.ariaExpanded === String(true);
+                button.ariaExpanded = String(!expanded);
+
+                const oldState = expanded ? "open" : "closed";
+                const newState = expanded ? "closed" : "open";
+                (host.#widget as HTMLElement).dispatchEvent(new ToggleEvent("toggle", { newState, oldState }));
+              }
+
+              static #handleToggle(event: ToggleEvent) {
+                if (event.newState === event.oldState || event.newState !== "closed") return;
+
+                const widget = event.currentTarget as HTMLElement;
+                const host = widget.parentElement as CustomDisclosureWidget;
+                (host.#button as HTMLButtonElement).ariaExpanded = String(false);
+              }
+
+              static #handleSlotchange(event: Event) {
+                const slot = event.target as HTMLSlotElement;
+                if (!slot.name) return; // Do nothing with a default slot
+
+                const host = (event.currentTarget as ShadowRoot).host as CustomDisclosureWidget;
+                if (slot.name === "button") {
+                  const button = CustomDisclosureWidget.#requireSlotContent(slot, "button");
+                  button.id ||= crypto.randomUUID();
+                  button.type = "button";
+                  button.ariaExpanded = host.#button?.ariaExpanded ?? String(false);
+                  if (host.#widget) {
+                    button.setAttribute("aria-controls", host.#widget.id);
+                    host.#widget.dataset.elevates = button.id;
+                  }
+
+                  // Reassign component's activating button
+                  if (host.#button) host.#button.removeEventListener("click", CustomDisclosureWidget.#handleClick);
+                  host.#button = button;
+                  host.#button.addEventListener("click", CustomDisclosureWidget.#handleClick);
+                  return;
+                }
+
+                if (slot.name === "backdrop") {
+                  const backdrop = CustomDisclosureWidget.#requireSlotContent(slot, "pseudo-backdrop");
+                  backdrop.id ||= crypto.randomUUID();
+                  if (host.#widget) host.#widget.dataset.backdrop = backdrop.id;
+
+                  host.#backdrop = backdrop;
+                  return;
+                }
+
+                if (slot.name === "content") {
+                  const widget = CustomDisclosureWidget.#requireSlotContent(slot, "div");
+                  widget.id ||= crypto.randomUUID();
+                  widget.style.setProperty("width", "100%");
+
+                  if (host.#backdrop) widget.dataset.backdrop = host.#backdrop.id;
+                  if (host.#button) {
+                    host.#button.setAttribute("aria-controls", widget.id);
+                    widget.dataset.elevates = host.#button.id;
+                  }
+
+                  // Reassign component's toggleable widget
+                  if (host.#widget) host.#widget.removeEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+                  host.#widget = widget;
+                  host.#widget.addEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+                  return; // eslint-disable-line no-useless-return -- I want code here to be easily moved around
+                }
+              }
+
+              /**
+               * Requires the provided {@link slot} to be assigned an _only-child_ element having the provided
+               * {@link tag}. Returns the element if these criteria are met; otherwise, throws a {@link TypeError}.
+               */
+              static #requireSlotContent<T extends keyof HTMLElementTagNameMap>(
+                slot: HTMLSlotElement,
+                tag: T,
+              ): HTMLElementTagNameMap[T] {
+                const nodes = slot.assignedNodes() as ChildNode[];
+                const node = nodes[0] as ChildNode | undefined;
+
+                if (nodes.length !== 1 || node?.nodeName !== tag.toUpperCase()) {
+                  for (let i = 0; i < nodes.length; i++) nodes[i].remove();
+                  throw new TypeError(`Slot "${slot.name || "<<default>>"}" must be passed a single <${tag}> only`);
+                }
+
+                return node as HTMLElementTagNameMap[T];
+              }
+            }
+
+            const tag = "custom-disclosure-widget";
+            customElements.define(tag, CustomDisclosureWidget);
+            document.head.insertAdjacentHTML(
+              "beforeend",
+              `
+                <style>
+                  /* NOTE: This is only needed until \`:host(:has())\` is supported in all major browsers (2026-11-11) */
+                  ${tag}:has(> button:not([aria-expanded="${true}"])) > [slot="content"] {
+                    display: none;
+                  }
+                </style>
+              `,
+            );
+          });
+        }
+
+        interface CreateToggleableElementOptions {
+          /** The type of Toggleable Element to create. */
+          type: "popover" | "dialog" | "custom-disclosure-widget";
+
+          /** The value for {@link PseudoBackdrop.autoClose}. Defaults to `true`. */
+          autoclose?: boolean;
+
+          /** The value of the {@link PseudoBackdrop.animates} attribute. Only `both` is supported, currently. */
+          animates?: Extract<(typeof animatesOptions)[number], "both">;
+        }
+
+        /**
+         * Generates the markup needed for testing 1 of 3 kinds of Toggleable Elements:
+         * - `popover`s
+         * - `<dialog>`s
+         * - Custom Disclosure Widgets
+         *
+         * **NOTE**: The generated markup is static. If you need more specific/advanced control
+         * of the generated content, write the markup yourself instead of using this function.
+         *
+         * **WARNING**: This function **_does not_** generate the styles for the {@link PseudoBackdrop}.
+         * If you want those styles present in your test, call {@link createPseudoBackdropStyles}.
+         *
+         * @example
+         * await renderHTMLTo(page)`
+         *   ${createPseudoBackdropStyles()}
+         *   ${createToggleableElement({ type: "dialog" })}
+         * `
+         */
+        function createToggleableElement(options: CreateToggleableElementOptions) {
+          const { type, animates = "both", autoclose = true } = options;
+          const autocloseAttr = autoclose ? "autoclose" : "";
+
+          const uuid = crypto.randomUUID();
+          const buttonId = `${uuid}-button`;
+          const toggleId = `${uuid}-toggle`;
+          const backdropId = `${uuid}-backdrop`;
+          const backdropMarkup = `<${tagName} id="${backdropId}" animates="${animates}" ${autocloseAttr}></${tagName}>`;
+
+          if (type === "popover") {
+            return `
+              <button id="${buttonId}" type="button" popovertarget="${toggleId}">Toggle Popover</button>
+              <div
+                id="${toggleId}"
+                popover
+                ${attrs["data-backdrop"]}="${backdropId}"
+                ${attrs["data-elevates"]}="${buttonId}"
+              >
+                Popover
+              </div>
+              ${backdropMarkup}
+            `;
+          }
+
+          if (type === "dialog") {
+            return `
+              <button
+                id="${buttonId}"
+                type="button"
+                aria-controls="${toggleId}"
+                onclick="const [dialog] = this.ariaControlsElements; dialog.open ? dialog.close() : dialog.show();"
+              >
+                Toggle Dialog
+              </button>
+              <dialog id="${toggleId}" ${attrs["data-backdrop"]}="${backdropId}" ${attrs["data-elevates"]}="${buttonId}">
+                Dialog
+              </dialog>
+              ${backdropMarkup}
+            `;
+          }
+
+          return `
+            <custom-disclosure-widget>
+              <button slot="button" id="${buttonId}">Toggle Custom Disclosure Widget</button>
+              <${tagName} slot="backdrop" id="${backdropId}" animates="${animates}" ${autocloseAttr}></${tagName}>
+              <div slot="content" id="${toggleId}">Disclosed Content</div>
+            </custom-disclosure-widget>
+          `;
+        }
+
+        /* -------------------- `autoClose` Tests -------------------- */
+        it("Exposes the underlying `autoclose` attribute", async ({ page }) => {
+          // TODO: Implement similar to corresponding `CheckboxGroup` `disabled` property/attribute test
+        });
+
+        it("Causes the backdrop to close automatically when clicked", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render 3 Kinds of Backdrops with `autoclose` and `animates="both"`:
+           *   - Native Popover
+           *   - Native Dialog (no `closedby`)
+           *   - Custom Disclosure Widget
+           * - One at a time, do the following with each backdrop setup:
+           *   - Open the backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - Click the backdrop
+           *   - Assert backdrop is closed (including styles)
+           * - Remove `autoclose` from all backdrops
+           * - Comment: "NOTE: Native Popovers naturally close on outside click and therefore can't pass the next checks"
+           * - For the `<dialog>` and Custom Disclosure Widget only, do the following:
+           *   - Open the backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - Click the backdrop
+           *   - Assert backdrop is STILL open (including styles)
+           *   - Close the "normal way"
+           *   - Assert backdrop is closed (including styles)
+           * - Verify no errors were thrown during entire test
+           *
+           * NOTE: In these tests, you should watch for the number of `toggle` events, and expect that they
+           * are correct in number each step of the way whenever a "state change" happens. You can do this
+           * with one event listener or multiple event listeners (whichever is best/simplest). The most
+           * important thing is verifying the `popover` behaves as expected. Specifically, each closing action
+           * should produce exactly 1 closing `toggle` on the toggleable element. For native `popover`s and
+           * `<dialog>`s, a 2nd event means the backdrop dispatched a redundant event.
+           */
+        });
+
+        it("Causes the backdrop to close automatically when `Escape` is pressed", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render 3 Kinds of Backdrops with `autoclose` and `animates="both"`:
+           *   - Native Popover
+           *   - Native Dialog (no `closedby`)
+           *   - Custom Disclosure Widget
+           * - One at a time, do the following with each backdrop setup:
+           *   - Open the backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - Press `E` (first letter of "Escape")
+           *   - Assert backdrop is STILL open (including styles)
+           *   - Press `Escape`
+           *   - Assert backdrop is closed (including styles)
+           * - Remove `autoclose` from all backdrops
+           * - Comment: "NOTE: Native Popovers naturally close on `Escape` and therefore can't pass the next checks"
+           * - For the `<dialog>` and Custom Disclosure Widget only, do the following:
+           *   - Open the backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - Press `Escape`
+           *   - Assert backdrop is STILL open (including styles)
+           *   - Close the "normal way"
+           *   - Assert backdrop is closed (including styles)
+           * - Verify no errors were thrown during entire test
+           *
+           * NOTE: In these tests, you should watch for the number of `toggle` events, and expect that they
+           * are correct in number each step of the way whenever a "state change" happens. You can do this
+           * with one event listener or multiple event listeners (whichever is best/simplest). The most
+           * important thing is verifying the `popover` behaves as expected. Specifically, each closing action
+           * should produce exactly 1 closing `toggle` on the toggleable element. For native `popover`s and
+           * `<dialog>`s, a 2nd event means the backdrop dispatched a redundant event.
+           */
+        });
+
+        it("Closes (auto-closable) backdrops in the correct order when `Escape` is pressed", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render 5 Custom Disclosure Widget + backdrop combos with `animates="both"`
+           * - Open all 5 backdrops
+           *   - Order: normal -> `autoclose` -> normal -> `autoclose` -> `autoclose`
+           *     - This plan dictates how many backdrops should be auto-closable on initial render
+           * - Assert all 5 backdrops are open (including styles)
+           * - Press `Escape`
+           * - Verify correct backdrop closes (including styles)
+           * - Press `Escape`
+           * - Verify correct backdrop closes (including styles)
+           * - Press `Escape`
+           *   - Nothing happens. Backdrop doesn't close.
+           *   - Close backdrop manually. Assert success (including styles)
+           * - Press `Escape`
+           * - Verify correct backdrop closes (including styles)
+           * - Press `Escape`
+           *   - Again, nothing happens. Backdrop doesn't close.
+           *   - Close manually. Assert success (including styles)
+           * - Open some backdrops again:
+           *   - Order: normal -> `autoclose` -> normal -> `autoclose`
+           * - Manually close the 3rd backdrop (i.e., the last "normal" one)
+           *   - Verify this backdrop was closed (including styles)
+           * - Press `Escape`
+           * - Verify the correct backdrop was still closed even though a middle one was removed
+           * - No errors should have occurred during this test.
+           *
+           * NOTE: During these tests, when verifying that the correct backdrop was closed, also verify that
+           * all remaining backdrops are still open. (This helps us guarantee that we didn't accidentally
+           * close everything on the page. If you conclude there's a _verifiable_ reason why the check is
+           * redundant, you can skip said check(s).)
+           */
+        });
+
+        // NOTE: Native Popovers naturally close on outside click and are therefore excluded from this test
+        it("Supports enabling auto-closure after the backdrop has already been opened", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render 2 Kinds of Backdrops WITHOUT `autoclose` and WITH `animates="both"`:
+           *   - Native Dialog (no `closedby`)
+           *   - Custom Disclosure Widget
+           * - One at a time, do the following with each backdrop setup:
+           *   - Open the backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - Click backdrop if `<dialog>` | Press `Escape` if Custom Disclosure Widget
+           *   - Assert backdrop is STILL open (including styles)
+           *   - Apply the `autoclose` attribute
+           *   - Re-attempt the earlier auto-closing User Action
+           *   - Assert backdrop is closed (including styles)
+           * - Verify no errors were thrown during entire test
+           */
+        });
+
+        it("Respects canceled `keydown` events", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render 3 Kinds of Backdrops with `autoclose` and `animates="both"`:
+           *   - Native Popover
+           *   - Native Dialog (no `closedby`)
+           *   - Custom Disclosure Widget
+           * - Setup a delegated (captured) `keydown` listener which calls `event.preventDefault()`
+           * - One at a time, do the following with each backdrop setup:
+           *   - Open the backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - Press `Escape`
+           *   - Assert backdrop is STILL open (including styles)
+           *   - Close the backdrop a different, viable way
+           *   - Assert backdrop is closed (including styles)
+           * - Verify no errors were thrown during entire test
+           */
+        });
+
+        // NOTE: Neither Native Popovers nor Custom Disclosure Widgets dispatch native `cancel` events; only `<dialog>`s
+        it("Respects canceled `cancel` events", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render a `<dialog>` (no `closedby`) + backdrop combo with `autoclose` and `animates="both"`
+           * - Setup a delegated `cancel` listener which calls `event.preventDefault()`
+           * - Open the backdrop
+           * - Assert backdrop is open (including styles)
+           * - Click outside the `<dialog>`
+           * - Assert backdrop is STILL open (including styles)
+           * - Press `Escape`
+           * - Assert backdrop is STILL open (including styles)
+           * - Update the handler to stop calling `event.preventDefault()`
+           * - Press `Escape`
+           * - Assert backdrop is closed (including styles)
+           * - Verify no errors were thrown during entire test
+           */
+        });
+
+        it("Uses `requestClose()` to close `<dialog>`s when possible", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render a `<dialog>` (no `closedby`) + backdrop combo with `autoclose` and `animates="both"`
+           * - Watch for the number of times a `cancel` event is dispatched
+           * - Open the backdrop
+           * - Assert backdrop is open (including styles)
+           * - Click outside the `<dialog>`
+           * - Assert backdrop is closed (including styles)
+           * - Assert `cancel` event was dispatched
+           * - Re-open the backdrop
+           * - Assert backdrop is open (including styles)
+           * - `dialog.requestClose = null`
+           * - Click outside the `<dialog>`
+           * - Assert backdrop is closed (including styles)
+           * - Assert that an _additional_ `cancel` event WAS NOT dispatched
+           * - No errors thrown during this test
+           */
+        });
+
+        // NOTE: Although `[closedby="any"]` is tested, `:modal` dialogs are not because we don't care to support them.
+        it('Does not conflict with `dialog[closedby="any"]` backdrops', async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render a `<dialog>` (`[closedby="any"]`) + backdrop combo with `autoclose` and `animates="both"`
+           * - Open the backdrop
+           * - Assert backdrop is open (including styles)
+           * - Click the backdrop
+           * - Assert the backdrop is closed (including styles)
+           * - Open the backdrop
+           * - Assert backdrop is open (including styles)
+           * - Press `Escape`
+           * - Assert the backdrop is closed (including styles)
+           * - Assert no errors were thrown during this test
+           */
+        });
+
+        it("Works properly even when redundant auto-closure is attempted", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - Render a Custom Disclosure Widget + backdrop combo with `autoclose` and `animates="both"`
+           * - Open the backdrop
+           * - Assert backdrop is open (including styles)
+           * - Click the backdrop twice before it finishes closing
+           * - Assert the backdrop is closed (including styles)
+           * - Re-open the backdrop
+           * - Press `Escape` twice before the backdrop finishes closing
+           * - Assert the backdrop is closed (including styles)
+           * - Assert that no errors occurred during this test
+           */
+        });
+
+        it("(Un)registers the auto-closing listeners/logic at the proper time", async ({ page }) => {
+          /*
+           * TODO: Implement
+           * - STEP: "When opening/closing auto-closable backdrops"
+           *   - Render 2 Custom Disclosure Widget + backdrop combos with `autoclose` and `animates="both"`
+           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
+           *   - Open Backdrop A
+           *   - Assert backdrop is open (including styles)
+           *   - CDP: Assert auto-closing mouse listener on Backdrop A (`off` on B). Assert Document listener.
+           *   - Open Backdrop B
+           *   - Assert backdrop is open (including styles)
+           *   - CDP: Assert auto-closing mouse listener on Backdrop B. Document listener is still singular.
+           *   - Press `Escape`
+           *   - Assert Backdrop B is closed (including styles)
+           *   - CDP: Assert auto-closing mouse listener off Backdrop B (`on` on A). Assert Document listener.
+           *   - Click Backdrop A
+           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
+           * - STEP: "When toggling `autoclose` attribute on open backdrops"
+           *   - Render 2 Custom Disclosure Widget + backdrop combos WITHOUT `autoclose` and WITH `animates="both"`
+           *     - This render replaces the entire DOM, just like the first one did
+           *   - Open both backdrops (A -> B)
+           *   - Assert both backdrops are open (including styles)
+           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
+           *   - Apply `autoclose` to Backdrop A
+           *   - CDP: Assert auto-closing mouse listener on Backdrop A (`off` on B). Assert Document listener.
+           *   - Apply `autoclose` to Backdrop B
+           *   - CDP: Assert auto-closing mouse listener on Backdrop B. Document listener is still singular.
+           *   - Remove `autoclose` from Backdrop B
+           *   - CDP: Assert auto-closing mouse listener off Backdrop B (`on` on A). Assert Document listener.
+           *   - Press `Escape`
+           *     - Nothing closes because Backdrop B was the last-opened backdrop and it's not auto-closable
+           *   - Remove `autoclose` from Backdrop A
+           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
+           * - STEP: "When re-opening an `autoclose` backdrop"
+           *   - Render 1 Custom Disclosure Widget + backdrop combo with `autoclose` and `animates="both"`
+           *     - This render replaces the entire DOM, just like the first one did
+           *   - Open backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - CDP: Assert auto-closing mouse listener on backdrop. Assert Document listener.
+           *   - Close backdrop with _either_ `autoclose` feature
+           *   - Assert backdrop is in transition (including styles)
+           *   - Re-open backdrop mid closing animation
+           *   - Assert backdrop is open (including styles)
+           *   - CDP: Assert auto-closing mouse listener on backdrop. Assert Document listener.
+           *   - Close backdrop with _other_ `autoclose` feature
+           *   - Assert backdrop is closed (including styles)
+           *   - CDP: Assert no auto-closing listeners are present for backdrop + Document
+           * - STEP: "When removing an open `autoclose` backdrop from the DOM"
+           *   - Render 1 Custom Disclosure Widget + backdrop combo with `autoclose` and `animates="both"`
+           *     - This render replaces the entire DOM, just like the first one did
+           *   - Open backdrop
+           *   - Assert backdrop is open (including styles)
+           *   - CDP: Assert auto-closing mouse listener on backdrop. Assert Document listener.
+           *   - Remove backdrop from the DOM. (Remove the entire Custom Disclosure Widget as a whole.)
+           *   - Comment: "NOTE: We only need to check `Document`. When the backdrop is garbage collected, its listeners will be too."
+           *   - CDP: Assert no auto-closing listeners are present for Document
+           * - Verify no errors were thrown during any of these tests.
+           */
         });
       });
     });

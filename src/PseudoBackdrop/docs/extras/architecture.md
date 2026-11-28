@@ -262,7 +262,12 @@ In this case, the `PseudoBackdrop` needs to demote the old elevated element(s) _
 
 > NOTE: Obviously, this `demote` &rarr; `promote` logic shouldn't run if the same element is rapidly closed and reopened, since in that case the logic would not be necessary, and it would cause undesirable flickering.
 
-#### 3&rpar; Consumers Are Responsible for Closing `PseudoBackdrop`s on Click
+#### ~~3&rpar; Consumers Are Responsible for Closing `PseudoBackdrop`s on Click~~
+
+#### 3&rpar; The `PseudoBackdrop` Should Make Light Dismissal Easy
+
+<details>
+  <summary><strong><em>Obsolete</em></strong> Reasoning for <strong><em>Not</em></strong> Supporting This Behavior</summary>
 
 Not every backdrop is intended to close/demote the elevated element(s) with which it's associated on click. Therefore, we can't unconditionally program the `PseudoBackdrop` to close itself when clicked.
 
@@ -278,6 +283,101 @@ if (element.popover) element.hidePopover();
 But what about generic Disclosure Widgets? The `PseudoBackdrop` has no way of knowing the mechanism for closing them. It can demand one in its API contract, but isn't that a bit overreaching, especially considering that we're already requiring `ToggleEvent`s to be dispatched on elements which want to communicate with the `PseudoBackdrop`? Even if it wasn't overreaching, that alone wouldn't solve the problem: Some Disclosure Widgets aren't Web Components having a `close()` method, but rather simple HTML elements toggled with a little bit of CSS and JS. In those cases, there's no reliable way for us to enforce an API contract.
 
 Needless to say... there isn't a clear solution here... so to avoid a mess, we're just requiring developers to setup the `click` listeners themselves. This shouldn't be too difficult to do in a delegated event listener; and developers can do the same hacky `if/then` checks mentioned above in their own applications, except that it _wouldn't_ be hacky (or at least _as_ hacky) because a physical application (rather than this generic library) would know _exactly_ which elements could and should open/close the `PseudoBackdrop`.
+</details>
+
+As you can tell from the `strikethrough`ed Subheading above (and its corresponding `<details>` Disclosure Element), we had _previously_ decided _not_ to support closing the `PseudoBackdrop` on `click`. The concern was that trying to support this behavior could make our code look/feel mildly hacky. And since not all backdrops should be closed on click anyway, it felt easy to justify the decision.
+
+Our thought was that developers could take on the burden of setting up this logic/behavior themselves with event listeners, and that it shouldn't be too difficult or inconvenient for them to do so. However, after trying to implement a solution ourselves in an internal application, we found the developer experience not only to be painful, but also to be prone to errors and/or memory leaks. Thus, to help and protect developers, we decided that the `PseudoBackdrop` should try to support closure on `click` after all.
+
+Let's discuss how we'd go about that.
+
+For terminology's sake, when we talk about "closing a backdrop on `click`", we're _really_ talking about supporting the browser's [light dismiss](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API/Using#auto_state_and_light_dismiss) behavior for _any_ elevated/toggleable element. With Light Dismissal, an elevated element (such as a native `popover` or `<dialog>`) can be dismissed by clicking _outside_ of its content (even if `::backdrop` isn't clicked) or pressing the `Escape` key (even if the elevated element doesn't currently contain focus). Both behaviors must be supported so that Mouse Users, Keyboard Users, and Screen Reader Users all have the ability to dismiss an elevated element easily.
+
+Native `popover`s are already light-dismissed unless they are set to [`manual`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Global_attributes/popover#manual) mode. And native `<dialog>`s are now light-dismissible when [`[closedby="any"]`](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/dialog#closedby). As for `<dialog>`s used in environments which don't yet support the `closedby` attribute or the Popover API, the backdrop can be empowered to light-dismiss `<dialog>`s for developers:
+
+```js
+if (popover instanceof HTMLDialogElement) {
+  if (popover.matches(":modal") || popover.closedBy === "any") return;
+  return typeof popover.requestClose === "function" ? popover.requestClose() : popover.close();
+}
+```
+
+Easy as that! Notice that `:modal` dialogs are intentionally excluded from the logic written above. This is because everything _outside_ a modal `<dialog>` becomes inert when it opens, making Elevated Siblings impossible to use. And if Elevated Siblings are impossible to use, developers should use `dialog::backdrop` instead of `PseudoBackdrop`. Notice that we also skip `[closedby="any"]` `<dialog>`s since browsers will light dismiss them for us.
+
+> Note: If you're wondering about how we'd handle `[popover="manual"]` elements, we wouldn't. Manual popovers are _manual_ for a reason, so the backdrop shouldn't support light dismissal for these kinds of popovers. It wouldn't make any sense.
+
+So `popover`s and `<dialog>`s are very easy to address when it comes to supporting light dismissal with `PseudoBackdrop`s. And in most cases, those elements effectively take care of themselves. But what about Custom Disclosure Widgets? Well... The only way that the backdrop can "force" them to close is by dispatching a `ToggleEvent` on them directly:
+
+```js
+const toggleState = { newState: "closed", oldState: "open" };
+popoverLikeElement.dispatchEvent(new ToggleEvent("toggle", toggleState));
+```
+
+It's safe to assume that the `oldState` is `open` since the backdrop can't be clicked unless it's open. Technically speaking, `keydown` events with `event.key === "Escape"` can still occur even if the backdrop isn't open. But as long as the event listeners for light-dismissal are (un)registered at the right times and developers follow our guidelines, `oldState: "open"` should still be guaranteed when the backdrop attempts to light dismiss the elevated element associated with it.
+
+By dispatching a _closing_ `ToggleEvent` directly on the elevated element, the `PseudoBackdrop` triggers the logic which will demote itself (and its dependent elements) properly. However, this doesn't account for accessibility states, such as the `aria-expanded` state of an Elevated Sibling which opens/closes the toggleable element. These, unfortunately, must still be handled by the developer in a `toggle` event listener, since the `PseudoBackdrop` can't guess at the opening/closing trigger ("Which element originally opened the toggleable element?") or the opening/closing mechanism ("Was `aria-expanded` used to open the element or a CSS class?"), and not all developers follow Accessibility Guidelines ("Who cares about `aria-expanded` when I have CSS classes?").
+
+Although registering a `toggle` event listener is inconvenient, it's _much_ simpler than having to write _all_ of the light dismiss logic by hand. All that's needed is something like the following:
+
+```js
+popoverLikeElement.addEventListener("toggle", (event) => {
+  if (event.newState === event.oldState) return;
+  if (event.newState !== "closed") return;
+  const popoverLike = event.target;
+
+  const button = document.querySelector(`[aria-controls="${popoverLike.id}"]`);
+  button.ariaExpanded = String(false);
+});
+```
+
+Performance can be improved by using `document.getElementById()` instead of `document.querySelector()`. This is possible if the developer follows a specific convention. For example, a developer could mark all elevated elements with a `data-controlledby` attribute which points back to the element which toggles it. This would unlock simple and performant event delegation that can be combined with `document.getElementById()`:
+
+```js
+document.addEventListener(
+  "toggle",
+  (event) => {
+    if (event.newState === event.oldState) return;
+    if (event.newState !== "closed") return;
+    const popoverLikeElement = event.target;
+
+    // NOTE: We now need this check since we're listening at the `document` level instead of the target level
+    if (!needsCustomHandling(popoverLikeElement)) return;
+
+    const button = document.getElementById(popoverLikeElement.dataset.controlledby);
+    button.ariaExpanded = String(false);
+  },
+  true,
+);
+```
+
+If there are different _patterns_ of opening/closing elevated elements, then the elevated elements could also declare a `data-controller-pattern` attribute (or the like). This would effectively be an "enum" which tells the delegated event listener what specifically it should do to "finish closing an element" &mdash; assuming it needs to do anything at all. For example, one pattern might toggle `aria-expanded`, while another pattern removes a CSS class. (Ideally, developers would stick to `aria-expanded` rather than relying on CSS classes.) Such patterns which enable use of `document.getElementById()` are really only preferred over `document.querySelector` if performance is a dire need.
+
+For what it's worth, logic like this has already been required for native `popover`s. Specifically, there are _some_ older browser/assistive-technology combinations which fail to announce expanding/collapsing states/events at the proper time. For completeness, a general event listener was always needed:
+
+```js
+// Set `aria-expanded` state correctly on **_all_** `popover`-toggling `<button>`s
+document.addEventListener(
+  "toggle",
+  (event) => {
+    const popover = event.target;
+    if (isNotNativePopover(popover)) return;
+
+    // NOTE: `event.source` is a relatively new feature and is not available in older browsers
+    const button = document.querySelector(`[popovertarget="${popover.id}"]`);
+    button.ariaExpanded = String(popover.matches(":popover-open"));
+  },
+  true,
+);
+```
+
+So it shouldn't be _too_ outrageous or inconvenient for developers to supply their own event listeners (direct or delegated) to detect when they need to toggle the `aria-expanded` state of the controlling button for a Custom Disclosure Widget.
+
+Some Additional Notes:
+
+1. The `PseudoBackdrop`'s click-based light dismissal should only activate when the _backdrop itself_ is clicked. Yes, `popover`s support click-based light dismissal even if the `::backdrop` isn't clicked... but if the `PseudoBackdrop` is going to be hidden or made unclickable, then developers don't really need `PseudoBackdrop` at all and should use `::backdrop` instead. So then, the `PseudoBackdrop` _should not_ respond to generic clicks that _arbitrarily_ occur outside a toggleable element and its Elevated Sibling; it should only respond to clicks _on itself_.
+2. Opening multiple backdrops at the same time is _strongly_ discouraged, and is _not_ guaranteed to be supported even if the code or other internal documentation indicates that support is present today.
+
+Implementation Details are up to the developer. The ones which should be locked down are specified in the [Design Decisions](./design-decisions.md) document.
 
 #### 4&rpar; Consumers May Not Want an Animation
 
