@@ -96,6 +96,8 @@ class MenuElement extends HTMLElement {
       if ((newValue == null) === (oldValue == null) || !this.#menuButtonElement) return;
       this.#unregisterMenuButton(this.#menuButtonElement);
       if (this.isConnected) this.#registerMenuButton(this.#menuButtonElement);
+
+      return;
     }
 
     if (name === "menubutton") {
