@@ -507,8 +507,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
             // Verify Backdrop States. (The 1st Backdrop's state should never change.)
             if (backdropAttr === backdrop2Id) {
-              await expect(firstBackdrop).not.toHaveAttribute(attrs["data-open"]);
               await expect(secondBackdrop).toHaveAttribute(attrs["data-open"], "");
+              await expect(firstBackdrop).not.toHaveAttribute(attrs["data-open"]);
               await expect(popover).toHaveElevatedZIndex();
               await expect(button).toHaveElevatedZIndex();
             } else {
@@ -752,22 +752,22 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           // Force Toggleable B open while A is still open
           await popoverB.evaluate((node: HTMLElement) => node.showPopover());
           await expect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout: strictTimeout });
-          await expect(backdrop).toHaveBackdropStateStyles("open", { timeout: strictTimeout });
           await expect(buttonB).toHaveElevatedZIndex({ timeout: strictTimeout });
           await expect(popoverB).toHaveElevatedZIndex({ timeout: strictTimeout });
           await expect(buttonA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
           await expect(popoverA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(backdrop).toHaveBackdropStateStyles("open", { timeout: strictTimeout });
         });
 
         if (animates === "both") {
           await it.step("Opening Popover A While Popover B is TRANSITIONING Closed", async () => {
             // Close Popover B
             await page.keyboard.press("Escape");
+            await expect(backdrop).not.toHaveAttribute(attrs["data-open"], { timeout: strictTimeout });
             await expect(buttonB).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(popoverB).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(buttonA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(popoverA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
-            await expect(backdrop).not.toHaveAttribute(attrs["data-open"], { timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // Force Toggleable A open while B is still ANIMATING closed
