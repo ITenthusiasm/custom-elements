@@ -238,7 +238,7 @@ As a Custom Element, the `PseudoBackdrop` supports all of the [global attributes
     </p>
     <blockquote>
       <p>
-        <strong>WARNING: Redundantly dispatching a closing <code>toggle</code> event on a "toggleable" element whose associated backdrop is already toggled closed is forbidden.</strong> For elements that inherently support light dismissal, this matter is not a concern. But for a Custom Disclosure Widget, this means that your "manual closing logic" should never dispatch additional <code>toggle</code> events.
+        <strong>WARNING: Redundantly dispatching a closing <code>toggle</code> event on a "toggleable" element whose associated backdrop is already toggled closed is forbidden.</strong> For elements that inherently support light dismissal, this matter is not a concern. But for a Custom Disclosure Widget, this means that your "manual closing logic" should never dispatch redundant <code>toggle</code> events.
       </p>
     </blockquote>
   </dd>
