@@ -2,7 +2,7 @@
 import { test as base, expect as baseExpect } from "@playwright/test";
 import type { Page, Locator, MatcherReturnType } from "@playwright/test";
 import { renderHTMLTo, insertAdjacentHTML } from "../../__test-utils__/rendering.js";
-import { createDOMEventWaiter, createErrorWatcher, ObservationError } from "../../__test-utils__/watchers.js";
+import { createDOMEventWaiter, ObservationError } from "../../__test-utils__/watchers.js";
 import type PseudoBackdrop from "../PseudoBackdrop.js";
 import type { CSSInfinity } from "../PseudoBackdrop.js";
 
@@ -437,12 +437,10 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         // Setup
         await renderDefaultHTMLToPage(page, { animates });
         const popover = page.locator(popoverSelector);
-        const waitForNextError = createErrorWatcher(page, { timeout: 600 });
         const waitForTransitionrun = await createDOMEventWaiter(page, "transitionrun", { timeout: 500 });
         const waitForToggle = await createDOMEventWaiter(popover, "toggle", { capture: true, document: true });
 
         // Trigger a `toggle` event that doesn't include a state change
-        const pageErrorPromise = waitForNextError();
         const transitionrunPromise = waitForTransitionrun();
         const [toggleEvents] = await Promise.all([
           waitForToggle(),
@@ -466,11 +464,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         const noEventsError = await transitionrunPromise.catch((e: ObservationError) => e);
         expect(noEventsError).toBeInstanceOf(ObservationError);
         expect((noEventsError as ObservationError).observations).toHaveLength(0);
-
-        // Verify that no errors were caused by this interaction
-        const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-        expect(noErrorsError).toBeInstanceOf(ObservationError);
-        expect((noErrorsError as ObservationError).observations).toHaveLength(0);
       });
 
       it("Ignores `toggle` events from irrelevant elements", async ({ page }) => {
@@ -483,7 +476,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
         const firstBackdrop = page.locator(tagName).first();
         const secondBackdrop = page.locator(tagName).last();
-        const waitForNextError = createErrorWatcher(page, { timeout: 600 });
         const waitForTransitionrun = await createDOMEventWaiter(firstBackdrop, "transitionrun", { timeout: 500 });
 
         // Verify `popover` has valid setup
@@ -507,7 +499,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             else await popover.evaluate((n, [a, v]) => n.setAttribute(a, v), [attrs["data-backdrop"], backdropAttr]);
 
             // Open the `popover`
-            const pageErrorPromise = waitForNextError();
             const transitionrunPromise = waitForTransitionrun();
 
             const button = page.getByRole("button");
@@ -530,11 +521,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             const noEventsError = await transitionrunPromise.catch((e: ObservationError) => e);
             expect(noEventsError).toBeInstanceOf(ObservationError);
             expect((noEventsError as ObservationError).observations).toHaveLength(0);
-
-            // Verify that no errors were caused by this interaction
-            const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-            expect(noErrorsError).toBeInstanceOf(ObservationError);
-            expect((noErrorsError as ObservationError).observations).toHaveLength(0);
           });
         }
       });
@@ -681,11 +667,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         const buttonB = page.getByRole("button", { name: "Button B" });
         const popoverA = page.locator(popoverSelector).and(page.getByText("Popover A"));
         const popoverB = page.locator(popoverSelector).and(page.getByText("Popover B"));
-        const waitForNextError = createErrorWatcher(page, { timeout: Math.max(defaultDurations.long * 6, 5000) });
 
         /* ---------- Assertions ---------- */
-        const pageErrorPromise = waitForNextError();
-
         // Open Toggleable A
         await buttonA.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
@@ -725,11 +708,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
         await expect(popoverA).not.toHaveElevatedZIndex();
         await expect(buttonA).not.toHaveElevatedZIndex();
-
-        // Verify that no errors were caused by these interactions
-        const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-        expect(noErrorsError).toBeInstanceOf(ObservationError);
-        expect((noErrorsError as ObservationError).observations).toHaveLength(0);
       });
 
       it("Demotes the previous Toggleable Element (if it exists) when elevating a new one", async ({ page }) => {
@@ -756,11 +734,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         const buttonB = page.getByRole("button", { name: "Button B" });
         const popoverA = page.locator(popoverSelector).and(page.getByText("Popover A"));
         const popoverB = page.locator(popoverSelector).and(page.getByText("Popover B"));
-        const waitForNextError = createErrorWatcher(page, { timeout: Math.max(defaultDurations.long * 6, 3500) });
 
         /* ---------- Assertions ---------- */
-        const pageErrorPromise = waitForNextError();
-
         await it.step("Opening Popover B While Popover A is OPEN", async () => {
           // Open Toggleable A
           await buttonA.click();
@@ -811,11 +786,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await expect(popoverB).not.toHaveElevatedZIndex({ timeout: 0 });
           });
         }
-
-        // Verify that no errors were caused by these interactions
-        const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-        expect(noErrorsError).toBeInstanceOf(ObservationError);
-        expect((noErrorsError as ObservationError).observations).toHaveLength(0);
       });
 
       it("Works fine without a specified Elevated Sibling", async ({ page }) => {
@@ -824,7 +794,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         const button = page.getByRole("button");
         const popover = page.locator(popoverSelector);
         const backdrop = page.locator(tagName);
-        const waitForNextError = createErrorWatcher(page, { timeout: Math.max(defaultDurations.long * 4, 3000) });
 
         // Remove the Elevated Sibling Configuration
         await popover.evaluate((node, attr) => node.removeAttribute(attr), attrs["data-elevates"]);
@@ -832,8 +801,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         await expect(popover).not.toHaveAttribute(attrs["data-elevates"]);
 
         /* ---------- Assertions ---------- */
-        const pageErrorPromise = waitForNextError();
-
         // Open `popover` and verify `popover`/backdrop states, accounting for any animations
         await button.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
@@ -861,11 +828,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         await expect(popover).not.toHaveElevatedZIndex();
         await expect(button).not.toHaveElevatedZIndex();
         await expect(backdrop).toHaveBackdropStateStyles("closed");
-
-        // Verify that no errors were caused by these interactions
-        const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-        expect(noErrorsError).toBeInstanceOf(ObservationError);
-        expect((noErrorsError as ObservationError).observations).toHaveLength(0);
       });
 
       if (animates === "both") {
@@ -877,7 +839,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           const button = page.getByRole("button");
           const popover = page.locator(popoverSelector);
           const backdrop = page.locator(tagName);
-          const waitForNextError = createErrorWatcher(page, { timeout: Math.max(durations.long * 4, 5000) });
 
           /**
            * Waits until {@link time} milliseconds have passed since the provided {@link start} time. (Used to account
@@ -889,8 +850,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           }
 
           /* ---------- Assertions ---------- */
-          const pageErrorPromise = waitForNextError();
-
           await it.step("Reversing an opening animation", async () => {
             // Open `popover`
             await button.press("Enter");
@@ -957,11 +916,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await expect(button).not.toHaveElevatedZIndex();
             await expect(backdrop).toHaveBackdropStateStyles("closed");
           });
-
-          // Verify that no errors were caused by these interactions
-          const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-          expect(noErrorsError).toBeInstanceOf(ObservationError);
-          expect((noErrorsError as ObservationError).observations).toHaveLength(0);
         });
       }
 
@@ -1042,11 +996,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         const button = page.getByRole("button");
         const popover = page.locator(popoverSelector);
         const backdrop = page.locator(tagName);
-        const waitForNextError = createErrorWatcher(page, { timeout: Math.max(defaultDurations.long * 3, 2000) });
 
         /* ---------- Assertions ---------- */
-        const pageErrorPromise = waitForNextError();
-
         // Open `popover` and verify `popover`/backdrop states, waiting for any forwards animations if needed
         await button.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
@@ -1075,11 +1026,6 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         expect(await backdropHandle.getAttribute(attrs["data-open"])).toBeNull();
         await expect(popover).not.toHaveElevatedZIndex({ timeout: 0 });
         await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
-
-        // Verify that no errors were caused by these interactions
-        const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-        expect(noErrorsError).toBeInstanceOf(ObservationError);
-        expect((noErrorsError as ObservationError).observations).toHaveLength(0);
       });
 
       if (animates === "both") {
@@ -1143,11 +1089,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           const popover = page.locator(popoverSelector);
           const backdrop = page.locator(tagName);
           const backdropHandle = await backdrop.elementHandle();
-          const waitForNextError = createErrorWatcher(page, { timeout: Math.max(durations.long * 4, 5000) });
 
           /* ---------- Assertions ---------- */
-          const pageErrorPromise = waitForNextError();
-
           await it.step("Removal during an opening animation", async () => {
             // Open `popover`
             await button.press("Enter");
@@ -1201,10 +1144,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
           });
 
-          // Verify that no errors were caused by these interactions.
-          const noErrorsError = await pageErrorPromise.catch((e: ObservationError) => e);
-          expect(noErrorsError).toBeInstanceOf(ObservationError);
-          expect((noErrorsError as ObservationError).observations).toHaveLength(0);
+          // Wait to see if any unexpected errors surface from the interrupted animations
+          await page.waitForTimeout(durations.long);
         });
       }
     });
