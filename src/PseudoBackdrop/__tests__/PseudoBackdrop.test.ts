@@ -1,4 +1,5 @@
-import { test as it, expect as baseExpect } from "@playwright/test";
+/* eslint-disable no-underscore-dangle */
+import { test as base, expect as baseExpect } from "@playwright/test";
 import type { Page, Locator, MatcherReturnType } from "@playwright/test";
 import { renderHTMLTo, insertAdjacentHTML } from "../../__test-utils__/rendering.js";
 import { createDOMEventWaiter, createErrorWatcher, ObservationError } from "../../__test-utils__/watchers.js";
@@ -21,21 +22,17 @@ import type { CSSInfinity } from "../PseudoBackdrop.js";
  * - Because this is an Internal Component, we are intentionally NOT testing integrations with `ShadowRoot`s
  *   (for simplicity's sake). With `getRootNode()`, things should work as is. Support should only break if we stop
  *   calling `getRootNode()`, or call it at the wrong time. Both problems should be simple enough to debug and fix.
- * - WARNING: In these tests, you need to be mindful of when setting `{ timeout: 0 }` in the Playwright Assertion
- *   Options is NECESSARY. For example, when opening a `<pseudo-backdrop>`, the `z-index`es of the appropriate elements
- *   should be elevated IMMEDIATELY -- NOT "within 5000ms". Other times, allowing Playwright Assertions to maintain their
- *   default timeout MIGHT be acceptable. For example, when closing a `<pseudo-backdrop>`, we just want to know that the
- *   `z-index` wasn't prematurely removed. For that, the `timeout` option argument doesn't matter, because if the
- *   `z-index` _was_ prematurely removed, then the assertion would never pass no matter how long we waited.
+ * - WARNING: In these tests, you need to be mindful of when setting `{ timeout: strictZIndexTimeout }` in the
+ *   Playwright Assertion Options is NECESSARY. For example, when opening a `<pseudo-backdrop>`, the `z-index`es of the
+ *   appropriate elements should be elevated IMMEDIATELY -- NOT "within 5000ms". Other times, allowing Playwright
+ *   Assertions to maintain their default timeout MIGHT be acceptable. For example, when closing a `<pseudo-backdrop>`,
+ *   we just want to know that the `z-index` wasn't prematurely removed. For that, the `timeout` option argument doesn't
+ *   matter, because if the `z-index` _was_ prematurely removed, then the assertion would never pass no matter how long
+ *   we waited. In such cases, using a strict timeout is optional and open to discretion.
  * - WARNING: Waiting for multiple `create*{Waiter,Watcher}` functions to finish with the same `timeout` may result in
  *   Playwright complaining about unhandled `Promise` rejections. When setting up multiple watchers which you expect
  *   to timeout, try giving them different timeout values. That way, the `Promise`s will reject at different times
  *   and thus can be handled/caught independently.
- *   - NOTE: You might be able to circumvent this concern by writing a Custom Playwright Fixture which automatically
- *     tracks the errors in EVERY test and verifies that no errors were thrown at the end of ANY given test. See the
- *     `pseudo-backdrop-tests-review-1` Claude Code chat for ideas, though you should be able to design this on your own.
- *     If you implement this idea, then only event watchers will be able to timeout in any given test. However, this
- *     will still be an issue if you setup multiple _event_ listeners at the same time, all of which you _expect_ to timeout.
  * - WARNING: Some tests MIGHT be flaky. This is not avoidable because the tests surrounding the `PseudoBackdrop` component
  *   _primarily_ deal with animation times. If you see a failure, certainly investigate it and make sure there isn't a bug
  *   in our code. (Real bugs _should_ consistently fail, not flake.) But unfortunately, _some_ amount of **_MINOR_** and
@@ -57,6 +54,8 @@ import type { CSSInfinity } from "../PseudoBackdrop.js";
 const tagName = "pseudo-backdrop";
 const popoverSelector = "[popover]";
 const popoverOpenSelector = ":popover-open";
+/** The timeout (in milliseconds) used to assert that an element's `z-index` was updated "immediately". (1ms is too small.) */
+const strictZIndexTimeout = process.env.CI ? 200 : 100;
 
 /** The `integer` which `calc(infinity)` translates to in CSS */
 const infinityInteger = 2147483647;
@@ -206,27 +205,38 @@ const expect = baseExpect.extend({
   ) {
     const name = "toHaveBackdropStateStyles";
     const timeout = options?.timeout ?? this.timeout;
+    // TODO: Clarify that this assertion DOES NOT support the `not` modifier
 
     try {
-      await expect(backdrop.and(backdrop.page().locator(tagName))).toBeAttached();
+      await baseExpect(backdrop.and(backdrop.page().locator(tagName))).toBeAttached({ timeout });
 
-      if (state === "closed") {
-        await expect(backdrop).toHaveCSS("opacity", "0", { timeout });
-        await expect(backdrop).toHaveCSS("background-color", "rgba(0, 0, 0, 0)", { timeout });
-        expect(await backdrop.evaluate((node) => node.getAnimations().length)).toBe(0);
-      } else if (state === "open") {
-        await expect(backdrop).toHaveCSS("opacity", "1", { timeout });
-        await expect(backdrop).toHaveCSS("background-color", "rgba(0, 0, 0, 0.5)", { timeout });
-        expect(await backdrop.evaluate((node) => node.getAnimations().length)).toBe(0);
+      if (state === "open" || state === "closed") {
+        const expectedOpacity = state === "open" ? "1" : "0";
+        const expectedBackgroundColor = state === "open" ? "rgba(0, 0, 0, 0.5)" : "rgba(0, 0, 0, 0)";
+
+        await baseExpect
+          .poll(
+            () =>
+              backdrop.evaluate((node) => {
+                const { opacity, backgroundColor } = getComputedStyle(node);
+                return { opacity, backgroundColor, animations: node.getAnimations().length };
+              }),
+            /*
+             * NOTE: Playwright's default `intervals` for Locator Assertions (in v1.62) are [20, 50, 100, 100, 500].
+             * We augment that list here based on our "Default Long Animation Time".
+             */
+            { timeout, intervals: [20, 50, 100, 100, ...Array(Math.ceil(defaultDurations.long / 100)).fill(100), 500] },
+          )
+          .toStrictEqual({ opacity: expectedOpacity, backgroundColor: expectedBackgroundColor, animations: 0 });
       } else {
-        await expect(backdrop).not.toHaveCSS("opacity", "0", { timeout });
-        await expect(backdrop).not.toHaveCSS("opacity", "1", { timeout });
-        await expect(backdrop).toHaveCSS("opacity", /^0\.\d+$/, { timeout });
+        await baseExpect(backdrop).not.toHaveCSS("opacity", "0", { timeout });
+        await baseExpect(backdrop).not.toHaveCSS("opacity", "1", { timeout });
+        await baseExpect(backdrop).toHaveCSS("opacity", /^0\.\d+$/, { timeout });
 
-        await expect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)", { timeout });
-        await expect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0.5)", { timeout });
-        await expect(backdrop).toHaveCSS("background-color", /^rgba\(0, 0, 0, 0\.[0-4]\d*\)$/, { timeout });
-        expect(await backdrop.evaluate((node) => node.getAnimations().length)).toBeGreaterThanOrEqual(2);
+        await baseExpect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)", { timeout });
+        await baseExpect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0.5)", { timeout });
+        await baseExpect(backdrop).toHaveCSS("background-color", /^rgba\(0, 0, 0, 0\.[0-4]\d*\)$/, { timeout });
+        baseExpect(await backdrop.evaluate((node) => node.getAnimations().length)).toBeGreaterThanOrEqual(2);
       }
 
       // Error Messaging is handled by `catch` block, so an empty string is fine here.
@@ -235,6 +245,75 @@ const expect = baseExpect.extend({
       const { matcherResult } = error as { matcherResult: MatcherReturnType };
       return { ...matcherResult, name, pass: this.isNot, message: () => String(matcherResult.message) };
     }
+  },
+  /**
+   * Asserts that the provided "`toggleable` element" (per the definition given by the {@link PseudoBackdrop}'s documentation)
+   * is fully open. Or, when this assertion is negated, asserts that the provided `toggleable` element is fully closed.
+   *
+   * Assertions include checks on the associated {@link PseudoBackdrop}'s open state, and checks on the elevated sibling
+   * (if one exists).
+   *
+   * **NOTE**: This assertion is generally preferred for tests where open/closed states are checked in **_high_** volume,
+   * such as the `autoClose` tests. For other tests, using the other assertions _directly_ is preferable.
+   */
+  async toBeOpen(toggleable: Locator, options?: { timeout?: number }) {
+    const name = "toBeOpen";
+    const timeout = options?.timeout ?? this.timeout;
+
+    try {
+      const page = toggleable.page();
+      await baseExpect(toggleable).toBeAttached({ timeout });
+
+      await baseExpect(toggleable).toHaveAttribute(attrs["data-backdrop"], /^\S+$/, { timeout });
+      const backdropId = (await toggleable.getAttribute(attrs["data-backdrop"])) as string;
+      const backdrop = page.locator(`[id="${backdropId}"]`).and(page.locator(tagName));
+      await baseExpect(backdrop).toBeAttached({ timeout });
+
+      const siblingId = await toggleable.getAttribute(attrs["data-elevates"]);
+      const sibling = siblingId ? page.locator(`[id="${siblingId}"]`) : null;
+      if (sibling) await baseExpect(sibling).toBeAttached({ timeout });
+
+      /*
+       * TODO: `{ timeout: 1 }` is _virtually_ a "one-time-only" assertion/check, but is not necessarily "guaranteed" to be
+       * such. Additionally, the time range is sometimes too small for our `z-index` checks, so `strictZIndexTimeout` is used
+       * instead. In the future, you may want to explore options that perform synchronous assertions on the output of
+       * `page.evaluate()` or the like. But that will require the `toHaveElevatedZIndex()` custom assertion to support an
+       * `immediate` option (or the like) to accomplish this, as it doesn't make sense to overwrite Playwright's definition
+       * of `{ timeout: 0 }`.
+       *
+       * Non-urgent, but worth considering in the future when possible.
+       */
+      if (this.isNot) {
+        await baseExpect(backdrop).not.toHaveAttribute(attrs["data-open"], { timeout });
+        await expect(backdrop).toHaveBackdropStateStyles("closed", { timeout });
+        if (sibling) await expect(sibling).not.toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+        await expect(toggleable).not.toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+        await baseExpect(toggleable).not.toBeVisible({ timeout });
+      } else {
+        await baseExpect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout });
+        if (sibling) await expect(sibling).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+        await expect(toggleable).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+        await expect(backdrop).toHaveBackdropStateStyles("open", { timeout });
+        await baseExpect(toggleable).toBeVisible({ timeout });
+      }
+
+      // Error Messaging is handled by `catch` block, so an empty string is fine here.
+      return { name, pass: !this.isNot, message: () => "" };
+    } catch (error) {
+      const { matcherResult } = error as { matcherResult: MatcherReturnType };
+      return { ...matcherResult, name, pass: this.isNot, message: () => String(matcherResult.message) };
+    }
+  },
+});
+
+/* ---------------------------------------- Custom Fixtures ---------------------------------------- */
+const it = base.extend({
+  async page({ page }, use) {
+    const errors: Error[] = [];
+    page.on("pageerror", (e) => errors.push(e));
+    await use(page);
+    const errorStackTraces = errors.map((e) => e.stack);
+    expect(errorStackTraces, "Uncaught Errors should not be thrown on the page").toStrictEqual([]);
   },
 });
 
@@ -247,11 +326,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
   // NOTE: We only need to test `Document` event listener removal here, since the `transition*` events are "auto-removed"
   it("Removes its [unused] event listeners when removed from the DOM", async ({ page, browserName }) => {
-    // NOTE: Since listener (un)registration behaves identically in every browser, testing Chromium alone is sufficient.
-    it.skip(
-      browserName !== "chromium",
-      "Inspecting a `Document`'s event listeners requires the Chrome DevTools Protocol (CDP)",
-    );
+    // NOTE: Listener (un)registration behaves identically in every browser, so testing Chromium alone suffices.
+    it.skip(browserName !== "chromium", "Inspecting event listeners requires the Chrome DevTools Protocol (CDP)");
 
     /* ---------- Setup ---------- */
     await page.goto(url);
@@ -1211,6 +1287,10 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
       });
 
       it.describe("autoClose (Property)", () => {
+        /* -------------------- `autoClose` Constants -------------------- */
+        const openingToggle = { oldState: "closed", newState: "open" } as const satisfies Partial<ToggleEvent>;
+        const closingToggle = { oldState: "open", newState: "closed" } as const satisfies Partial<ToggleEvent>;
+
         /* -------------------- `autoClose` Helper Functions -------------------- */
         /**
          * Registers a Custom Element that functions as a Custom Disclosure Widget on the provided {@link page}.
@@ -1237,31 +1317,45 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
              * This Custom Element is expected to be used for **_all_** tests surrounding Custom Disclosure Widgets.
              */
             class CustomDisclosureWidget extends HTMLElement {
-              #internals = this.attachInternals();
-              #shadowRoot = this.attachShadow({ mode: "closed" });
-              #button: HTMLButtonElement | undefined;
-              #backdrop: PseudoBackdrop | undefined;
-              #widget: HTMLDivElement | undefined;
+              _internals = this.attachInternals();
+              _shadowRoot = this.attachShadow({ mode: "closed" });
+              _button: HTMLButtonElement | undefined;
+              _backdrop: PseudoBackdrop | undefined;
+              _widget: HTMLDivElement | undefined;
 
               constructor() {
                 super();
-                this.#internals.role = "none";
+                this._internals.role = "none";
 
-                this.#shadowRoot.innerHTML = `
+                this._shadowRoot.innerHTML = `
                   <style>
                     :host {
-                      position: relative;
                       display: block;
                       min-width: 200px;
                     }
 
                     /* NOTE: \`:host(:has())\` is not yet supported in all major browsers (2026-11-11) */
+                    /*
+                     * EDIT/TODO: This selector misbehaves, likely due to the evaluations that cross the Shadow Boundary,
+                     * and the \`:has()\` check complicates matters even further. For example, Claude thinks that the
+                     * \`:has()\` check doesn't correctly re-evaluate from _within_ the Shadow DOM when the _outer_ Light DOM
+                     * changes the \`aria-expanded\` state of the slotted button. (2026-12-02)
+                     *
+                     * You'll see the issue above in action if you uncomment the styles below: When testing that the
+                     * Custom Disclosure Widget's visibility is toggled correctly, Chrome passes but Firefox/Safari fails.
+                     */
                     :host(:has(> button:not([aria-expanded="${true}"]))) > slot[name="content"] {
-                      display: none;
+                      /* display: none; */
                     }
 
-                    ::slotted([slot="button"]), ::slotted([slot="content"]) {
+                    ::slotted([slot="button"]) {
                       position: relative;
+                    }
+
+                    ::slotted([slot="content"]) {
+                      position: relative;
+                      background-color: white;
+                      border: medium solid black;
                     }
                   </style>
 
@@ -1270,18 +1364,18 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
                   <slot name="content"></slot>
                 `;
 
-                this.#shadowRoot.addEventListener("slotchange", CustomDisclosureWidget.#handleSlotchange);
+                this._shadowRoot.addEventListener("slotchange", CustomDisclosureWidget.#handleSlotchange);
               }
 
               connectedCallback() {
                 this.setAttribute("role", "none");
-                this.#button?.addEventListener("click", CustomDisclosureWidget.#handleClick);
-                this.#widget?.addEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+                this._button?.addEventListener("click", CustomDisclosureWidget.#handleClick);
+                this._widget?.addEventListener("toggle", CustomDisclosureWidget.#handleToggle);
               }
 
               disconnectedCallback() {
-                this.#button?.removeEventListener("click", CustomDisclosureWidget.#handleClick);
-                this.#widget?.removeEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+                this._button?.removeEventListener("click", CustomDisclosureWidget.#handleClick);
+                this._widget?.removeEventListener("toggle", CustomDisclosureWidget.#handleToggle);
               }
 
               static #handleClick(event: MouseEvent) {
@@ -1293,7 +1387,7 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
                 const oldState = expanded ? "open" : "closed";
                 const newState = expanded ? "closed" : "open";
-                (host.#widget as HTMLElement).dispatchEvent(new ToggleEvent("toggle", { newState, oldState }));
+                (host._widget as HTMLElement).dispatchEvent(new ToggleEvent("toggle", { newState, oldState }));
               }
 
               static #handleToggle(event: ToggleEvent) {
@@ -1301,7 +1395,7 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
                 const widget = event.currentTarget as HTMLElement;
                 const host = widget.parentElement as CustomDisclosureWidget;
-                (host.#button as HTMLButtonElement).ariaExpanded = String(false);
+                (host._button as HTMLButtonElement).ariaExpanded = String(false);
               }
 
               static #handleSlotchange(event: Event) {
@@ -1313,25 +1407,25 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
                   const button = CustomDisclosureWidget.#requireSlotContent(slot, "button");
                   button.id ||= crypto.randomUUID();
                   button.type = "button";
-                  button.ariaExpanded = host.#button?.ariaExpanded ?? String(false);
-                  if (host.#widget) {
-                    button.setAttribute("aria-controls", host.#widget.id);
-                    host.#widget.dataset.elevates = button.id;
+                  button.ariaExpanded = host._button?.ariaExpanded ?? String(false);
+                  if (host._widget) {
+                    button.setAttribute("aria-controls", host._widget.id);
+                    host._widget.dataset.elevates = button.id;
                   }
 
                   // Reassign component's activating button
-                  if (host.#button) host.#button.removeEventListener("click", CustomDisclosureWidget.#handleClick);
-                  host.#button = button;
-                  host.#button.addEventListener("click", CustomDisclosureWidget.#handleClick);
+                  if (host._button) host._button.removeEventListener("click", CustomDisclosureWidget.#handleClick);
+                  host._button = button;
+                  host._button.addEventListener("click", CustomDisclosureWidget.#handleClick);
                   return;
                 }
 
                 if (slot.name === "backdrop") {
                   const backdrop = CustomDisclosureWidget.#requireSlotContent(slot, "pseudo-backdrop");
                   backdrop.id ||= crypto.randomUUID();
-                  if (host.#widget) host.#widget.dataset.backdrop = backdrop.id;
+                  if (host._widget) host._widget.dataset.backdrop = backdrop.id;
 
-                  host.#backdrop = backdrop;
+                  host._backdrop = backdrop;
                   return;
                 }
 
@@ -1340,16 +1434,16 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
                   widget.id ||= crypto.randomUUID();
                   widget.style.setProperty("width", "100%");
 
-                  if (host.#backdrop) widget.dataset.backdrop = host.#backdrop.id;
-                  if (host.#button) {
-                    host.#button.setAttribute("aria-controls", widget.id);
-                    widget.dataset.elevates = host.#button.id;
+                  if (host._backdrop) widget.dataset.backdrop = host._backdrop.id;
+                  if (host._button) {
+                    host._button.setAttribute("aria-controls", widget.id);
+                    widget.dataset.elevates = host._button.id;
                   }
 
                   // Reassign component's toggleable widget
-                  if (host.#widget) host.#widget.removeEventListener("toggle", CustomDisclosureWidget.#handleToggle);
-                  host.#widget = widget;
-                  host.#widget.addEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+                  if (host._widget) host._widget.removeEventListener("toggle", CustomDisclosureWidget.#handleToggle);
+                  host._widget = widget;
+                  host._widget.addEventListener("toggle", CustomDisclosureWidget.#handleToggle);
                   return; // eslint-disable-line no-useless-return -- I want code here to be easily moved around
                 }
               }
@@ -1380,9 +1474,22 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
               "beforeend",
               `
                 <style>
-                  /* NOTE: This is only needed until \`:host(:has())\` is supported in all major browsers (2026-11-11) */
+                  /*
+                   * NOTE: This is only needed until \`:host(:has())\` is supported in all major browsers AND is able to
+                   * handle styles/\`:has()\` checks being properly evaluated/updated across the Shadow Boundary (2026-12-02).
+                   */
                   ${tag}:has(> button:not([aria-expanded="${true}"])) > [slot="content"] {
                     display: none;
+                  }
+
+                  /*
+                   * NOTE: Although \`::slotted()\` styles are successfully applied by the Custom Element, the test browser
+                   * isn't guaranteed to show the styles correctly. So this is added to surface the styles (for debugging).
+                   */
+                  ${tag} > [slot="content"] {
+                    position: relative;
+                    background-color: white;
+                    border: medium solid black;
                   }
                 </style>
               `,
@@ -1399,6 +1506,9 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
           /** The value of the {@link PseudoBackdrop.animates} attribute. Only `both` is supported, currently. */
           animates?: Extract<(typeof animatesOptions)[number], "both">;
+
+          /** The value of the `<dialog>`'s `closedby` attribute. Only applied to `dialog`s. Omitted by default. */
+          closedby?: "any" | "closerequest" | "none";
         }
 
         /**
@@ -1420,7 +1530,7 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
          * `
          */
         function createToggleableElement(options: CreateToggleableElementOptions) {
-          const { type, animates = "both", autoclose = true } = options;
+          const { type, animates = "both", autoclose = true, closedby } = options;
           const autocloseAttr = autoclose ? "autoclose" : "";
 
           const uuid = crypto.randomUUID();
@@ -1454,7 +1564,12 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
               >
                 Toggle Dialog
               </button>
-              <dialog id="${toggleId}" ${attrs["data-backdrop"]}="${backdropId}" ${attrs["data-elevates"]}="${buttonId}">
+              <dialog
+                id="${toggleId}"
+                ${closedby ? `closedby="${closedby}"` : ""}
+                ${attrs["data-backdrop"]}="${backdropId}"
+                ${attrs["data-elevates"]}="${buttonId}"
+              >
                 Dialog
               </dialog>
               ${backdropMarkup}
@@ -1470,279 +1585,673 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           `;
         }
 
+        function getToggleableSelector(type: CreateToggleableElementOptions["type"]) {
+          if (type === "popover") return popoverSelector;
+          if (type === "custom-disclosure-widget") return '[slot="content"]';
+          return type;
+        }
+
         /* -------------------- `autoClose` Tests -------------------- */
         it("Exposes the underlying `autoclose` attribute", async ({ page }) => {
-          // TODO: Implement similar to corresponding `CheckboxGroup` `disabled` property/attribute test
+          /* ---------- Setup ---------- */
+          await page.goto(url);
+          await renderHTMLTo(page)`<${tagName} autoclose></${tagName}>`;
+
+          /* ---------- Assertions ---------- */
+          // `property` matches initial `attribute`
+          const backdrop = page.locator(tagName);
+          await expect(backdrop).toHaveJSProperty("autoClose", true);
+
+          // `attribute` responds to `property` updates
+          await backdrop.evaluate((node: PseudoBackdrop) => (node.autoClose = false));
+          await expect(backdrop).not.toHaveAttribute("autoclose");
+
+          await backdrop.evaluate((node: PseudoBackdrop) => (node.autoClose = true));
+          await expect(backdrop).toHaveAttribute("autoclose", "");
+
+          // `property` also responds to `attribute` updates
+          await backdrop.evaluate((node: PseudoBackdrop) => node.removeAttribute("autoclose"));
+          await expect(backdrop).toHaveJSProperty("autoClose", false);
         });
 
         it("Causes the backdrop to close automatically when clicked", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render 3 Kinds of Backdrops with `autoclose` and `animates="both"`:
-           *   - Native Popover
-           *   - Native Dialog (no `closedby`)
-           *   - Custom Disclosure Widget
-           * - One at a time, do the following with each backdrop setup:
-           *   - Open the backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - Click the backdrop
-           *   - Assert backdrop is closed (including styles)
-           * - Remove `autoclose` from all backdrops
-           * - Comment: "NOTE: Native Popovers naturally close on outside click and therefore can't pass the next checks"
-           * - For the `<dialog>` and Custom Disclosure Widget only, do the following:
-           *   - Open the backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - Click the backdrop
-           *   - Assert backdrop is STILL open (including styles)
-           *   - Close the "normal way"
-           *   - Assert backdrop is closed (including styles)
-           * - Verify no errors were thrown during entire test
-           *
-           * NOTE: In these tests, you should watch for the number of `toggle` events, and expect that they
-           * are correct in number each step of the way whenever a "state change" happens. You can do this
-           * with one event listener or multiple event listeners (whichever is best/simplest). The most
-           * important thing is verifying the `popover` behaves as expected. Specifically, each closing action
-           * should produce exactly 1 closing `toggle` on the toggleable element. For native `popover`s and
-           * `<dialog>`s, a 2nd event means the backdrop dispatched a redundant event.
-           */
+          await page.goto(url);
+          await addCustomWidgetSupportTo(page);
+
+          for (const type of ["popover", "dialog", "custom-disclosure-widget"] as const) {
+            await it.step(`With a ${type}`, async () => {
+              await renderHTMLTo(page)`
+                ${createPseudoBackdropStyles()}
+                ${createToggleableElement({ type })}
+              `;
+
+              const button = page.getByRole("button");
+              const toggleable = page.locator(getToggleableSelector(type));
+              const backdrop = page.locator(tagName);
+              const waitForToggle = await createDOMEventWaiter(toggleable, "toggle", { capture: true, document: true });
+
+              // Open `toggleable` element and verify states
+              const [events] = await Promise.all([waitForToggle(), button.click()]);
+              await expect(toggleable).toBeOpen();
+              expect(events).toHaveLength(1);
+              expect(events[0]).toMatchObject(openingToggle);
+
+              // Click the backdrop to auto-close it, then verify states
+              await Promise.all([waitForToggle(), backdrop.click({ position: { x: 4, y: 4 } })]);
+              await expect(toggleable).not.toBeOpen();
+              expect(events).toHaveLength(2);
+              expect(events[1]).toMatchObject(closingToggle);
+
+              // NOTE: Native Popovers naturally close on outside click and therefore can't pass the next checks
+              if (type === "popover") return;
+
+              // Disable `autoclose`
+              await backdrop.evaluate((node: PseudoBackdrop) => (node.autoClose = false));
+
+              // Re-open `toggleable` element and verify states again
+              await Promise.all([waitForToggle(), button.click()]);
+              await expect(toggleable).toBeOpen();
+              expect(events).toHaveLength(3);
+              expect(events[2]).toMatchObject(openingToggle);
+
+              // Click the backdrop and verify auto-closure does not happen
+              await backdrop.click({ position: { x: 4, y: 4 } });
+              await expect(toggleable).toBeOpen();
+              expect(events).toHaveLength(3);
+
+              // Verify the backdrop can still be closed "the normal way"
+              await Promise.all([waitForToggle(), button.click()]);
+              await expect(toggleable).not.toBeOpen();
+              expect(events).toHaveLength(4);
+              expect(events[3]).toMatchObject(closingToggle);
+            });
+          }
         });
 
         it("Causes the backdrop to close automatically when `Escape` is pressed", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render 3 Kinds of Backdrops with `autoclose` and `animates="both"`:
-           *   - Native Popover
-           *   - Native Dialog (no `closedby`)
-           *   - Custom Disclosure Widget
-           * - One at a time, do the following with each backdrop setup:
-           *   - Open the backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - Press `E` (first letter of "Escape")
-           *   - Assert backdrop is STILL open (including styles)
-           *   - Press `Escape`
-           *   - Assert backdrop is closed (including styles)
-           * - Remove `autoclose` from all backdrops
-           * - Comment: "NOTE: Native Popovers naturally close on `Escape` and therefore can't pass the next checks"
-           * - For the `<dialog>` and Custom Disclosure Widget only, do the following:
-           *   - Open the backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - Press `Escape`
-           *   - Assert backdrop is STILL open (including styles)
-           *   - Close the "normal way"
-           *   - Assert backdrop is closed (including styles)
-           * - Verify no errors were thrown during entire test
-           *
-           * NOTE: In these tests, you should watch for the number of `toggle` events, and expect that they
-           * are correct in number each step of the way whenever a "state change" happens. You can do this
-           * with one event listener or multiple event listeners (whichever is best/simplest). The most
-           * important thing is verifying the `popover` behaves as expected. Specifically, each closing action
-           * should produce exactly 1 closing `toggle` on the toggleable element. For native `popover`s and
-           * `<dialog>`s, a 2nd event means the backdrop dispatched a redundant event.
-           */
+          await page.goto(url);
+          await addCustomWidgetSupportTo(page);
+
+          for (const type of ["popover", "dialog", "custom-disclosure-widget"] as const) {
+            await it.step(`With a ${type}`, async () => {
+              await renderHTMLTo(page)`
+                ${createPseudoBackdropStyles()}
+                ${createToggleableElement({ type })}
+              `;
+
+              const button = page.getByRole("button");
+              const toggleable = page.locator(getToggleableSelector(type));
+              const backdrop = page.locator(tagName);
+              const waitForToggle = await createDOMEventWaiter(toggleable, "toggle", { capture: true, document: true });
+
+              // Open `toggleable` element and verify states
+              const [events] = await Promise.all([waitForToggle(), button.press("Enter")]);
+              await expect(toggleable).toBeOpen();
+              expect(events).toHaveLength(1);
+              expect(events[0]).toMatchObject(openingToggle);
+
+              // Press a non-`Escape` key (the first letter of "Escape") and verify auto-closure does not happen
+              const Escape = "Escape";
+              await page.keyboard.press(Escape.charAt(0));
+              await expect(toggleable).toBeOpen();
+              expect(events).toHaveLength(1);
+
+              // Press `Escape` to auto-close the backdrop, then verify states
+              await Promise.all([waitForToggle(), page.keyboard.press(Escape)]);
+              await expect(toggleable).not.toBeOpen();
+              expect(events).toHaveLength(2);
+              expect(events[1]).toMatchObject(closingToggle);
+
+              // NOTE: Native Popovers naturally close on `Escape` and therefore can't pass the next checks
+              if (type === "popover") return;
+
+              // Disable `autoclose`
+              await backdrop.evaluate((node: PseudoBackdrop) => (node.autoClose = false));
+
+              // Re-open `toggleable` element and verify states again
+              await Promise.all([waitForToggle(), button.press("Enter")]);
+              await expect(toggleable).toBeOpen();
+              expect(events).toHaveLength(3);
+              expect(events[2]).toMatchObject(openingToggle);
+
+              // Press `Escape` and verify auto-closure does not happen
+              await page.keyboard.press(Escape);
+              await expect(toggleable).toBeOpen();
+              expect(events).toHaveLength(3);
+
+              // Verify the backdrop can still be closed "the normal way"
+              await Promise.all([waitForToggle(), button.press("Enter")]);
+              await expect(toggleable).not.toBeOpen();
+              expect(events).toHaveLength(4);
+              expect(events[3]).toMatchObject(closingToggle);
+            });
+          }
         });
 
         it("Closes (auto-closable) backdrops in the correct order when `Escape` is pressed", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render 5 Custom Disclosure Widget + backdrop combos with `animates="both"`
-           * - Open all 5 backdrops
-           *   - Order: normal -> `autoclose` -> normal -> `autoclose` -> `autoclose`
-           *     - This plan dictates how many backdrops should be auto-closable on initial render
-           * - Assert all 5 backdrops are open (including styles)
-           * - Press `Escape`
-           * - Verify correct backdrop closes (including styles)
-           * - Press `Escape`
-           * - Verify correct backdrop closes (including styles)
-           * - Press `Escape`
-           *   - Nothing happens. Backdrop doesn't close.
-           *   - Close backdrop manually. Assert success (including styles)
-           * - Press `Escape`
-           * - Verify correct backdrop closes (including styles)
-           * - Press `Escape`
-           *   - Again, nothing happens. Backdrop doesn't close.
-           *   - Close manually. Assert success (including styles)
-           * - Open some backdrops again:
-           *   - Order: normal -> `autoclose` -> normal -> `autoclose`
-           * - Manually close the 3rd backdrop (i.e., the last "normal" one)
-           *   - Verify this backdrop was closed (including styles)
-           * - Press `Escape`
-           * - Verify the correct backdrop was still closed even though a middle one was removed
-           * - No errors should have occurred during this test.
-           *
-           * NOTE: During these tests, when verifying that the correct backdrop was closed, also verify that
-           * all remaining backdrops are still open. (This helps us guarantee that we didn't accidentally
-           * close everything on the page. If you conclude there's a _verifiable_ reason why the check is
-           * redundant, you can skip said check(s).)
-           */
+          /* ---------- Setup ---------- */
+          await page.goto(url);
+          await addCustomWidgetSupportTo(page);
+
+          const type = "custom-disclosure-widget" satisfies CreateToggleableElementOptions["type"];
+          const autocloses = [false, true, false, true, true] as const;
+          {
+            const long = defaultDurations.long / 2;
+            const short = defaultDurations.short / 2;
+            await renderHTMLTo(page)`
+              ${createPseudoBackdropStyles({ durations: { long, short } })}
+              ${autocloses.map((autoclose) => createToggleableElement({ type, autoclose })).join("")}
+            `;
+          }
+
+          const buttons = page.getByRole("button");
+          const toggleables = page.locator(getToggleableSelector(type));
+          const waitForToggle = await createDOMEventWaiter(page, "toggle", { capture: true });
+          let events: Awaited<ReturnType<typeof waitForToggle>> = [];
+
+          /* ---------- Assertions ---------- */
+          await it.step("Closing backdrops in regular order", async () => {
+            // Open all Toggleable Elements (in order) and verify states
+            for (let i = 0; i < autocloses.length; i++) {
+              [events] = await Promise.all([waitForToggle(), buttons.nth(i).press("Enter")]);
+              await expect(toggleables.nth(i)).toBeOpen();
+              expect(events).toHaveLength(i + 1);
+              expect(events[i]).toMatchObject(openingToggle);
+            }
+
+            // Press `Escape` to auto-close Widget 5, then verify states
+            await Promise.all([waitForToggle(), page.keyboard.press("Escape")]);
+            await expect(toggleables.nth(4)).not.toBeOpen();
+            for (let i = 0; i < 4; i++) await expect(toggleables.nth(i)).toBeOpen();
+            expect(events).toHaveLength(6);
+            expect(events[5]).toMatchObject(closingToggle);
+
+            // Press `Escape` to auto-close Widget 4, then verify states
+            await Promise.all([waitForToggle(), page.keyboard.press("Escape")]);
+            await expect(toggleables.nth(3)).not.toBeOpen();
+            for (let i = 0; i < 3; i++) await expect(toggleables.nth(i)).toBeOpen();
+            expect(events).toHaveLength(7);
+            expect(events[6]).toMatchObject(closingToggle);
+
+            // Press `Escape` and verify auto-closure does not happen. (Widget 3's backdrop is not auto-closable.)
+            await page.keyboard.press("Escape");
+            for (let i = 0; i < 3; i++) await expect(toggleables.nth(i)).toBeOpen();
+            expect(events).toHaveLength(7);
+
+            // Close Widget 3 "the normal way", then verify states
+            await Promise.all([waitForToggle(), buttons.nth(2).press("Enter")]);
+            await expect(toggleables.nth(2)).not.toBeOpen();
+            for (let i = 0; i < 2; i++) await expect(toggleables.nth(i)).toBeOpen();
+            expect(events).toHaveLength(8);
+            expect(events[7]).toMatchObject(closingToggle);
+
+            // Press `Escape` to auto-close Widget 2, then verify states
+            await Promise.all([waitForToggle(), page.keyboard.press("Escape")]);
+            await expect(toggleables.nth(1)).not.toBeOpen();
+            await expect(toggleables.nth(0)).toBeOpen();
+            expect(events).toHaveLength(9);
+            expect(events[8]).toMatchObject(closingToggle);
+
+            // Press `Escape` and verify auto-closure does not happen. (Widget 1's backdrop is not auto-closable.)
+            await page.keyboard.press("Escape");
+            await expect(toggleables.nth(0)).toBeOpen();
+            expect(events).toHaveLength(9);
+
+            // Close Widget 1 "the normal way", then verify states
+            await Promise.all([waitForToggle(), buttons.nth(0).press("Enter")]);
+            await expect(toggleables.nth(0)).not.toBeOpen();
+            expect(events).toHaveLength(10);
+            expect(events[9]).toMatchObject(closingToggle);
+          });
+
+          await it.step("Closing backdrops after user disrupted order", async () => {
+            // Re-open Widgets 1-4 (in order) and verify states.
+            for (let i = 0; i < autocloses.length - 1; i++) {
+              await Promise.all([waitForToggle(), buttons.nth(i).press("Enter")]);
+              await expect(toggleables.nth(i)).toBeOpen();
+              expect(events).toHaveLength(10 + i + 1);
+              expect(events[10 + i]).toMatchObject(openingToggle);
+            }
+
+            // Close Widget 3 (a "middle" backdrop) "the normal way", then verify states
+            await Promise.all([waitForToggle(), buttons.nth(2).press("Enter")]);
+            await expect(toggleables.nth(2)).not.toBeOpen();
+            const remainingToggleables = [toggleables.nth(0), toggleables.nth(1), toggleables.nth(3)];
+            for (const toggleable of remainingToggleables) await expect(toggleable).toBeOpen();
+            expect(events).toHaveLength(15);
+            expect(events[14]).toMatchObject(closingToggle);
+
+            // Press `Escape` to auto-close Widget 4 (still the most-recently-opened backdrop), then verify states
+            await Promise.all([waitForToggle(), page.keyboard.press("Escape")]);
+            await expect(toggleables.nth(3)).not.toBeOpen();
+            for (let i = 0; i < 2; i++) await expect(toggleables.nth(i)).toBeOpen();
+            expect(events).toHaveLength(16);
+            expect(events[15]).toMatchObject(closingToggle);
+          });
         });
 
         // NOTE: Native Popovers naturally close on outside click and are therefore excluded from this test
         it("Supports enabling auto-closure after the backdrop has already been opened", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render 2 Kinds of Backdrops WITHOUT `autoclose` and WITH `animates="both"`:
-           *   - Native Dialog (no `closedby`)
-           *   - Custom Disclosure Widget
-           * - One at a time, do the following with each backdrop setup:
-           *   - Open the backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - Click backdrop if `<dialog>` | Press `Escape` if Custom Disclosure Widget
-           *   - Assert backdrop is STILL open (including styles)
-           *   - Apply the `autoclose` attribute
-           *   - Re-attempt the earlier auto-closing User Action
-           *   - Assert backdrop is closed (including styles)
-           * - Verify no errors were thrown during entire test
-           */
+          await page.goto(url);
+          await addCustomWidgetSupportTo(page);
+
+          for (const [type, device] of [
+            ["dialog", "mouse"],
+            ["custom-disclosure-widget", "keyboard"],
+          ] as const) {
+            await it.step(`With a ${type} (using a ${device})`, async () => {
+              await renderHTMLTo(page)`
+                ${createPseudoBackdropStyles()}
+                ${createToggleableElement({ type, autoclose: false })}
+              `;
+
+              const button = page.getByRole("button");
+              const toggleable = page.locator(getToggleableSelector(type));
+              const backdrop = page.locator(tagName);
+
+              // Open `toggleable` element and verify states
+              if (device === "mouse") await button.click();
+              else await button.press("Enter");
+              await expect(toggleable).toBeOpen();
+
+              // Attempt auto-closure (without `autoclose` on) and verify nothing happens
+              if (device === "mouse") await backdrop.click({ position: { x: 4, y: 4 } });
+              else await page.keyboard.press("Escape");
+              await expect(toggleable).toBeOpen();
+
+              // Enable `autoclose` while the backdrop is open
+              await backdrop.evaluate((node: PseudoBackdrop) => (node.autoClose = true));
+
+              // Re-attempt auto-closure, then verify states
+              if (device === "mouse") await backdrop.click({ position: { x: 4, y: 4 } });
+              else await page.keyboard.press("Escape");
+              await expect(toggleable).not.toBeOpen();
+            });
+          }
         });
 
         it("Respects canceled `keydown` events", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render 3 Kinds of Backdrops with `autoclose` and `animates="both"`:
-           *   - Native Popover
-           *   - Native Dialog (no `closedby`)
-           *   - Custom Disclosure Widget
-           * - Setup a delegated (captured) `keydown` listener which calls `event.preventDefault()`
-           * - One at a time, do the following with each backdrop setup:
-           *   - Open the backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - Press `Escape`
-           *   - Assert backdrop is STILL open (including styles)
-           *   - Close the backdrop a different, viable way
-           *   - Assert backdrop is closed (including styles)
-           * - Verify no errors were thrown during entire test
-           */
+          await page.goto(url);
+          await addCustomWidgetSupportTo(page);
+          await page.evaluate(() => document.addEventListener("keydown", (e) => e.preventDefault(), true));
+
+          for (const type of ["popover", "dialog", "custom-disclosure-widget"] as const) {
+            await it.step(`With a ${type}`, async () => {
+              await renderHTMLTo(page)`
+                ${createPseudoBackdropStyles()}
+                ${createToggleableElement({ type })}
+              `;
+
+              const button = page.getByRole("button");
+              const toggleable = page.locator(getToggleableSelector(type));
+              const backdrop = page.locator(tagName);
+
+              // Open `toggleable` element and verify states
+              await button.click();
+              await expect(toggleable).toBeOpen();
+
+              // Press `Escape` and verify auto-closure does not happen
+              await page.keyboard.press("Escape");
+              await expect(toggleable).toBeOpen();
+
+              // Prove that auto-closure is still possible with a Mouse, then verify states
+              await backdrop.click({ position: { x: 4, y: 4 } });
+              await expect(toggleable).not.toBeOpen();
+            });
+          }
         });
 
         // NOTE: Neither Native Popovers nor Custom Disclosure Widgets dispatch native `cancel` events; only `<dialog>`s
         it("Respects canceled `cancel` events", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render a `<dialog>` (no `closedby`) + backdrop combo with `autoclose` and `animates="both"`
-           * - Setup a delegated `cancel` listener which calls `event.preventDefault()`
-           * - Open the backdrop
-           * - Assert backdrop is open (including styles)
-           * - Click outside the `<dialog>`
-           * - Assert backdrop is STILL open (including styles)
-           * - Press `Escape`
-           * - Assert backdrop is STILL open (including styles)
-           * - Update the handler to stop calling `event.preventDefault()`
-           * - Press `Escape`
-           * - Assert backdrop is closed (including styles)
-           * - Verify no errors were thrown during entire test
-           */
+          await page.goto(url);
+          await renderHTMLTo(page)`
+            ${createPseudoBackdropStyles()}
+            ${createToggleableElement({ type: "dialog" })}
+          `;
+
+          const button = page.getByRole("button");
+          const dialog = page.getByRole("dialog", { includeHidden: true });
+          const backdrop = page.locator(tagName);
+          const preventCancel = await page.evaluateHandle(() => {
+            const listener = (event: Event) => event.preventDefault();
+            document.addEventListener("cancel", listener, true);
+            return listener;
+          });
+
+          // Open `<dialog>` and verify states
+          await button.click();
+          await expect(dialog).toBeOpen();
+
+          // Click outside the `<dialog>` and verify auto-closure does not happen
+          await backdrop.click({ position: { x: 4, y: 4 } });
+          await expect(dialog).toBeOpen();
+
+          // Press `Escape` and verify auto-closure does not happen
+          await page.keyboard.press("Escape");
+          await expect(dialog).toBeOpen();
+
+          // Stop canceling `cancel` events
+          await preventCancel.evaluate((listener) => document.removeEventListener("cancel", listener, true));
+
+          // Press `Escape` again, and verify that auto-closure succeeds
+          await page.keyboard.press("Escape");
+          await expect(dialog).not.toBeOpen();
         });
 
         it("Uses `requestClose()` to close `<dialog>`s when possible", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render a `<dialog>` (no `closedby`) + backdrop combo with `autoclose` and `animates="both"`
-           * - Watch for the number of times a `cancel` event is dispatched
-           * - Open the backdrop
-           * - Assert backdrop is open (including styles)
-           * - Click outside the `<dialog>`
-           * - Assert backdrop is closed (including styles)
-           * - Assert `cancel` event was dispatched
-           * - Re-open the backdrop
-           * - Assert backdrop is open (including styles)
-           * - `dialog.requestClose = null`
-           * - Click outside the `<dialog>`
-           * - Assert backdrop is closed (including styles)
-           * - Assert that an _additional_ `cancel` event WAS NOT dispatched
-           * - No errors thrown during this test
-           */
+          await page.goto(url);
+          await renderHTMLTo(page)`
+            ${createPseudoBackdropStyles()}
+            ${createToggleableElement({ type: "dialog" })}
+          `;
+
+          const button = page.getByRole("button");
+          const dialog = page.getByRole("dialog", { includeHidden: true });
+          const backdrop = page.locator(tagName);
+          const waitForCancel = await createDOMEventWaiter(dialog, "cancel", { document: true, capture: true });
+
+          // Open `<dialog>` and verify states
+          await button.click();
+          await expect(dialog).toBeOpen();
+
+          // Click outside the `<dialog>` to auto-close it (via `requestClose()`), then verify states
+          const [events] = await Promise.all([waitForCancel(), backdrop.click({ position: { x: 4, y: 4 } })]);
+          await expect(dialog).not.toBeOpen();
+          expect(events).toHaveLength(1);
+
+          // Re-open `<dialog>` and verify states again
+          await button.click();
+          await expect(dialog).toBeOpen();
+
+          // Make `requestClose()` unavailable
+          await dialog.evaluate((node) => Object.assign(node, { requestClose: null }));
+
+          // Click outside the `<dialog>` to auto-close it (WITHOUT `requestClose()`), then verify states
+          await backdrop.click({ position: { x: 4, y: 4 } });
+          await expect(dialog).not.toBeOpen();
+          expect(events).toHaveLength(1);
         });
 
         // NOTE: Although `[closedby="any"]` is tested, `:modal` dialogs are not because we don't care to support them.
         it('Does not conflict with `dialog[closedby="any"]` backdrops', async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render a `<dialog>` (`[closedby="any"]`) + backdrop combo with `autoclose` and `animates="both"`
-           * - Open the backdrop
-           * - Assert backdrop is open (including styles)
-           * - Click the backdrop
-           * - Assert the backdrop is closed (including styles)
-           * - Open the backdrop
-           * - Assert backdrop is open (including styles)
-           * - Press `Escape`
-           * - Assert the backdrop is closed (including styles)
-           * - Assert no errors were thrown during this test
-           */
+          await page.goto(url);
+          await renderHTMLTo(page)`
+            ${createPseudoBackdropStyles()}
+            ${createToggleableElement({ type: "dialog", closedby: "any" })}
+          `;
+
+          const button = page.getByRole("button");
+          const dialog = page.getByRole("dialog", { includeHidden: true });
+          const backdrop = page.locator(tagName);
+
+          // Open `<dialog>` (with Mouse) and verify states
+          await button.click();
+          await expect(dialog).toBeOpen();
+
+          // Click the backdrop to close the `<dialog>`, then verify states
+          await backdrop.click({ position: { x: 4, y: 4 } });
+          await expect(dialog).not.toBeOpen();
+
+          // Re-open `<dialog>` (with Keyboard) and verify states again
+          await button.press("Enter");
+          await expect(dialog).toBeOpen();
+
+          // Press `Escape` to close the `<dialog>`, then verify states
+          await page.keyboard.press("Escape");
+          await expect(dialog).not.toBeOpen();
         });
 
         it("Works properly even when redundant auto-closure is attempted", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - Render a Custom Disclosure Widget + backdrop combo with `autoclose` and `animates="both"`
-           * - Open the backdrop
-           * - Assert backdrop is open (including styles)
-           * - Click the backdrop twice before it finishes closing
-           * - Assert the backdrop is closed (including styles)
-           * - Re-open the backdrop
-           * - Press `Escape` twice before the backdrop finishes closing
-           * - Assert the backdrop is closed (including styles)
-           * - Assert that no errors occurred during this test
-           */
+          await page.goto(url);
+          await addCustomWidgetSupportTo(page);
+          await renderHTMLTo(page)`
+            ${createPseudoBackdropStyles()}
+            ${createToggleableElement({ type: "custom-disclosure-widget" })}
+          `;
+
+          const button = page.getByRole("button");
+          const toggleable = page.locator(getToggleableSelector("custom-disclosure-widget"));
+          const backdrop = page.locator(tagName);
+          const waitForToggle = await createDOMEventWaiter(toggleable, "toggle", { document: true, capture: true });
+
+          // Open `toggleable` element (with Mouse) and verify states
+          const [events] = await Promise.all([waitForToggle(), button.click()]);
+          await expect(toggleable).toBeOpen();
+          expect(events).toHaveLength(1);
+          expect(events[0]).toMatchObject(openingToggle);
+
+          // Click the backdrop, and verify that it starts closing
+          await Promise.all([waitForToggle(), backdrop.click({ position: { x: 4, y: 4 } })]);
+          await expect(backdrop).toHaveBackdropStateStyles("in-transition");
+
+          // Click the backdrop again before it finishes closing, then verify states
+          await backdrop.click({ position: { x: 4, y: 4 } });
+          await expect(toggleable).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+          await expect(button).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+
+          await expect(toggleable).not.toBeOpen();
+          expect(events).toHaveLength(2);
+          expect(events[1]).toMatchObject(closingToggle);
+
+          // Re-open `toggleable` element (with Keyboard) and verify states again
+          await Promise.all([waitForToggle(), button.press("Enter")]);
+          await expect(toggleable).toBeOpen();
+          expect(events).toHaveLength(3);
+          expect(events[2]).toMatchObject(openingToggle);
+
+          // Press `Escape`, and verify that the backdrop starts closing
+          await Promise.all([waitForToggle(), page.keyboard.press("Escape")]);
+          await expect(backdrop).toHaveBackdropStateStyles("in-transition");
+
+          // Press `Escape` again before the backdrop finishes closing, then verify states
+          await page.keyboard.press("Escape");
+          await expect(toggleable).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+          await expect(button).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+
+          await expect(toggleable).not.toBeOpen();
+          expect(events).toHaveLength(4);
+          expect(events[3]).toMatchObject(closingToggle);
         });
 
-        it("(Un)registers the auto-closing listeners/logic at the proper time", async ({ page }) => {
-          /*
-           * TODO: Implement
-           * - STEP: "When opening/closing auto-closable backdrops"
-           *   - Render 2 Custom Disclosure Widget + backdrop combos with `autoclose` and `animates="both"`
-           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
-           *   - Open Backdrop A
-           *   - Assert backdrop is open (including styles)
-           *   - CDP: Assert auto-closing mouse listener on Backdrop A (`off` on B). Assert Document listener.
-           *   - Open Backdrop B
-           *   - Assert backdrop is open (including styles)
-           *   - CDP: Assert auto-closing mouse listener on Backdrop B. Document listener is still singular.
-           *   - Press `Escape`
-           *   - Assert Backdrop B is closed (including styles)
-           *   - CDP: Assert auto-closing mouse listener off Backdrop B (`on` on A). Assert Document listener.
-           *   - Click Backdrop A
-           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
-           * - STEP: "When toggling `autoclose` attribute on open backdrops"
-           *   - Render 2 Custom Disclosure Widget + backdrop combos WITHOUT `autoclose` and WITH `animates="both"`
-           *     - This render replaces the entire DOM, just like the first one did
-           *   - Open both backdrops (A -> B)
-           *   - Assert both backdrops are open (including styles)
-           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
-           *   - Apply `autoclose` to Backdrop A
-           *   - CDP: Assert auto-closing mouse listener on Backdrop A (`off` on B). Assert Document listener.
-           *   - Apply `autoclose` to Backdrop B
-           *   - CDP: Assert auto-closing mouse listener on Backdrop B. Document listener is still singular.
-           *   - Remove `autoclose` from Backdrop B
-           *   - CDP: Assert auto-closing mouse listener off Backdrop B (`on` on A). Assert Document listener.
-           *   - Press `Escape`
-           *     - Nothing closes because Backdrop B was the last-opened backdrop and it's not auto-closable
-           *   - Remove `autoclose` from Backdrop A
-           *   - CDP: Assert no auto-closing listeners are present for backdrops + Document
-           * - STEP: "When re-opening an `autoclose` backdrop"
-           *   - Render 1 Custom Disclosure Widget + backdrop combo with `autoclose` and `animates="both"`
-           *     - This render replaces the entire DOM, just like the first one did
-           *   - Open backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - CDP: Assert auto-closing mouse listener on backdrop. Assert Document listener.
-           *   - Close backdrop with _either_ `autoclose` feature
-           *   - Assert backdrop is in transition (including styles)
-           *   - Re-open backdrop mid closing animation
-           *   - Assert backdrop is open (including styles)
-           *   - CDP: Assert auto-closing mouse listener on backdrop. Assert Document listener.
-           *   - Close backdrop with _other_ `autoclose` feature
-           *   - Assert backdrop is closed (including styles)
-           *   - CDP: Assert no auto-closing listeners are present for backdrop + Document
-           * - STEP: "When removing an open `autoclose` backdrop from the DOM"
-           *   - Render 1 Custom Disclosure Widget + backdrop combo with `autoclose` and `animates="both"`
-           *     - This render replaces the entire DOM, just like the first one did
-           *   - Open backdrop
-           *   - Assert backdrop is open (including styles)
-           *   - CDP: Assert auto-closing mouse listener on backdrop. Assert Document listener.
-           *   - Remove backdrop from the DOM. (Remove the entire Custom Disclosure Widget as a whole.)
-           *   - Comment: "NOTE: We only need to check `Document`. When the backdrop is garbage collected, its listeners will be too."
-           *   - CDP: Assert no auto-closing listeners are present for Document
-           * - Verify no errors were thrown during any of these tests.
+        it("(Un)registers the auto-closing listeners/logic at the proper time", async ({ page, browserName }) => {
+          // NOTE: Listener (un)registration behaves identically in every browser, so testing Chromium alone suffices.
+          it.skip(browserName !== "chromium", "Inspecting event listeners requires the Chrome DevTools Protocol (CDP)");
+
+          /* ---------- Setup ---------- */
+          await page.goto(url);
+          await addCustomWidgetSupportTo(page);
+          const CDP = await page.context().newCDPSession(page);
+          type EventType = keyof DocumentEventMap | (string & {});
+
+          /**
+           * Returns the number of `type` event listeners currently registered on the object represented by
+           * the provided JS `expression` (e.g., `"document"`).
            */
+          async function getListenerCount(expression: string, type: EventType): Promise<number> {
+            // NOTE: The Remote Object is resolved on every function call (instead of only once) because its `objectId`
+            // is tied to the page's current JS Execution Context, which can be replaced/reset (e.g., by a page reload).
+            const objectGroup = "listener-count";
+            const { result } = await CDP.send("Runtime.evaluate", { expression, objectGroup });
+
+            const objectId = result.objectId as string;
+            const { listeners } = await CDP.send("DOMDebugger.getEventListeners", { objectId });
+            await CDP.send("Runtime.releaseObjectGroup", { objectGroup });
+
+            return listeners.filter((listener) => listener.type === type).length;
+          }
+
+          /** Returns a JS expression that evaluates to the provided `backdrop` (for {@link getListenerCount}) */
+          async function getExpressionFor(backdrop: Locator): Promise<string> {
+            return `document.getElementById("${await backdrop.getAttribute("id")}")`;
+          }
+
+          // NOTE: Other scripts could register `keydown` listeners on the `Document` too. So we track a baseline.
+          const keydownBaseline = await getListenerCount("document", "keydown");
+          const type = "custom-disclosure-widget" satisfies CreateToggleableElementOptions["type"];
+
+          /* ---------- Assertions ---------- */
+          await it.step("When opening/closing auto-closable backdrops", async () => {
+            await renderHTMLTo(page)`
+              ${createPseudoBackdropStyles()}
+              ${createToggleableElement({ type })}
+              ${createToggleableElement({ type })}
+            `;
+
+            const buttons = page.getByRole("button");
+            const toggleables = page.locator(getToggleableSelector(type));
+            const backdrops = page.locator(tagName);
+
+            const backdropAExpression = await getExpressionFor(backdrops.nth(0));
+            const backdropBExpression = await getExpressionFor(backdrops.nth(1));
+
+            // Verify that no auto-closing listeners are registered initially
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(0);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline);
+
+            // Open Widget A, then verify states and listeners
+            await buttons.nth(0).press("Enter");
+            await expect(toggleables.nth(0)).toBeOpen();
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(1);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Open Widget B, then verify states and listeners
+            await buttons.nth(1).press("Enter");
+            await expect(toggleables.nth(1)).toBeOpen();
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(1);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(1);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Press `Escape` to auto-close Widget B, then verify states and listeners
+            await page.keyboard.press("Escape");
+            await expect(toggleables.nth(1)).not.toBeOpen();
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(1);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Click Backdrop A to auto-close Widget A, then verify states and listeners
+            await backdrops.nth(0).click({ position: { x: 4, y: 4 } });
+            await expect(toggleables.nth(0)).not.toBeOpen();
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(0);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline);
+          });
+
+          await it.step("When toggling the `autoclose` attribute on open backdrops", async () => {
+            await renderHTMLTo(page)`
+              ${createPseudoBackdropStyles()}
+              ${createToggleableElement({ type, autoclose: false })}
+              ${createToggleableElement({ type, autoclose: false })}
+            `;
+
+            const buttons = page.getByRole("button");
+            const toggleables = page.locator(getToggleableSelector(type));
+            const backdrops = page.locator(tagName);
+
+            const backdropAExpression = await getExpressionFor(backdrops.nth(0));
+            const backdropBExpression = await getExpressionFor(backdrops.nth(1));
+
+            // Open both Widgets (A -> B), then verify states and listeners
+            for (let i = 0; i < 2; i++) {
+              await buttons.nth(i).press("Enter");
+              await expect(toggleables.nth(i)).toBeOpen();
+            }
+
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(0);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline);
+
+            // Apply `autoclose` to Backdrop A, then verify listeners
+            await backdrops.nth(0).evaluate((node: PseudoBackdrop) => (node.autoClose = true));
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(1);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Apply `autoclose` to Backdrop B, then verify listeners
+            await backdrops.nth(1).evaluate((node: PseudoBackdrop) => (node.autoClose = true));
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(1);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(1);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Remove `autoclose` from Backdrop B, then verify listeners
+            await backdrops.nth(1).evaluate((node: PseudoBackdrop) => (node.autoClose = false));
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(1);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Press `Escape` and verify auto-closure does not happen. (Widget B is last-opened and not auto-closable.)
+            await page.keyboard.press("Escape");
+            await expect(toggleables.nth(0)).toBeOpen();
+            await expect(toggleables.nth(1)).toBeOpen();
+
+            // Remove `autoclose` from Backdrop A, then verify listeners
+            await backdrops.nth(0).evaluate((node: PseudoBackdrop) => (node.autoClose = false));
+            expect(await getListenerCount(backdropAExpression, "click")).toBe(0);
+            expect(await getListenerCount(backdropBExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline);
+          });
+
+          await it.step("When re-opening an `autoclose` backdrop", async () => {
+            await renderHTMLTo(page)`
+              ${createPseudoBackdropStyles()}
+              ${createToggleableElement({ type })}
+            `;
+
+            const button = page.getByRole("button");
+            const toggleable = page.locator(getToggleableSelector(type));
+            const backdrop = page.locator(tagName);
+            const backdropExpression = await getExpressionFor(backdrop);
+
+            // Open `toggleable` element, then verify states and listeners
+            await button.click();
+            await expect(toggleable).toBeOpen();
+            expect(await getListenerCount(backdropExpression, "click")).toBe(1);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Click the backdrop, and verify that it starts closing
+            await backdrop.click({ position: { x: 4, y: 4 } });
+            await expect(backdrop).toHaveBackdropStateStyles("in-transition");
+
+            // Re-open `toggleable` element before the backdrop finishes closing, then verify states and listeners
+            await button.click();
+            await expect(toggleable).toBeOpen();
+            expect(await getListenerCount(backdropExpression, "click")).toBe(1);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Press `Escape` to auto-close the backdrop, then verify states and listeners
+            await page.keyboard.press("Escape");
+            await expect(toggleable).not.toBeOpen();
+            expect(await getListenerCount(backdropExpression, "click")).toBe(0);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline);
+          });
+
+          await it.step("When removing an open `autoclose` backdrop from the DOM", async () => {
+            await renderHTMLTo(page)`
+              ${createPseudoBackdropStyles()}
+              ${createToggleableElement({ type })}
+            `;
+
+            const widget = page.locator(type);
+            const button = widget.getByRole("button");
+            const toggleable = widget.locator(getToggleableSelector(type));
+            const backdrop = widget.locator(tagName);
+            const backdropExpression = await getExpressionFor(backdrop);
+
+            // Open `toggleable` element, then verify states and listeners
+            await button.click();
+            await expect(toggleable).toBeOpen();
+            expect(await getListenerCount(backdropExpression, "click")).toBe(1);
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline + 1);
+
+            // Remove the entire Custom Disclosure Widget (including the backdrop) from the DOM, then verify listeners
+            await widget.evaluate((node) => node.remove());
+            await expect(widget).not.toBeAttached();
+            await expect(backdrop).not.toBeAttached();
+
+            // NOTE: Only check `Document` since the backdrop's listeners should be garbage collected with the backdrop.
+            expect(await getListenerCount("document", "keydown")).toBe(keydownBaseline);
+          });
         });
       });
     });
