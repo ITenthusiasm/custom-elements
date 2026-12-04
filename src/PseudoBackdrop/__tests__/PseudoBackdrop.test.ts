@@ -22,8 +22,8 @@ import type { CSSInfinity } from "../PseudoBackdrop.js";
  * - Because this is an Internal Component, we are intentionally NOT testing integrations with `ShadowRoot`s
  *   (for simplicity's sake). With `getRootNode()`, things should work as is. Support should only break if we stop
  *   calling `getRootNode()`, or call it at the wrong time. Both problems should be simple enough to debug and fix.
- * - WARNING: In these tests, you need to be mindful of when setting `{ timeout: strictZIndexTimeout }` in the
- *   Playwright Assertion Options is NECESSARY. For example, when opening a `<pseudo-backdrop>`, the `z-index`es of the
+ * - WARNING: In these tests, you need to be mindful of when setting `{ timeout: strictTimeout }` in the Playwright
+ *   Assertion Options is NECESSARY. For example, when opening a `<pseudo-backdrop>`, the `z-index`es of the
  *   appropriate elements should be elevated IMMEDIATELY -- NOT "within 5000ms". Other times, allowing Playwright
  *   Assertions to maintain their default timeout MIGHT be acceptable. For example, when closing a `<pseudo-backdrop>`,
  *   we just want to know that the `z-index` wasn't prematurely removed. For that, the `timeout` option argument doesn't
@@ -54,8 +54,8 @@ import type { CSSInfinity } from "../PseudoBackdrop.js";
 const tagName = "pseudo-backdrop";
 const popoverSelector = "[popover]";
 const popoverOpenSelector = ":popover-open";
-/** The timeout (in milliseconds) used to assert that an element's `z-index` was updated "immediately". (1ms is too small.) */
-const strictZIndexTimeout = process.env.CI ? 200 : 100;
+/** The timeout (in milliseconds) used to verify that an assertion was satisfied "immediately". (1ms is too unstable.) */
+const strictTimeout = process.env.CI ? 200 : 100;
 
 /** The `integer` which `calc(infinity)` translates to in CSS */
 const infinityInteger = 2147483647;
@@ -275,7 +275,7 @@ const expect = baseExpect.extend({
 
       /*
        * TODO: `{ timeout: 1 }` is _virtually_ a "one-time-only" assertion/check, but is not necessarily "guaranteed" to be
-       * such. Additionally, the time range is sometimes too small for our `z-index` checks, so `strictZIndexTimeout` is used
+       * such. Additionally, the time range is sometimes too small for our `z-index` checks, so `strictTimeout` is used
        * instead. In the future, you may want to explore options that perform synchronous assertions on the output of
        * `page.evaluate()` or the like. But that will require the `toHaveElevatedZIndex()` custom assertion to support an
        * `immediate` option (or the like) to accomplish this, as it doesn't make sense to overwrite Playwright's definition
@@ -286,13 +286,13 @@ const expect = baseExpect.extend({
       if (this.isNot) {
         await baseExpect(backdrop).not.toHaveAttribute(attrs["data-open"], { timeout });
         await expect(backdrop).toHaveBackdropStateStyles("closed", { timeout });
-        if (sibling) await expect(sibling).not.toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
-        await expect(toggleable).not.toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+        if (sibling) await expect(sibling).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(toggleable).not.toHaveElevatedZIndex({ timeout: strictTimeout });
         await baseExpect(toggleable).not.toBeVisible({ timeout });
       } else {
         await baseExpect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout });
-        if (sibling) await expect(sibling).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
-        await expect(toggleable).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+        if (sibling) await expect(sibling).toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(toggleable).toHaveElevatedZIndex({ timeout: strictTimeout });
         await expect(backdrop).toHaveBackdropStateStyles("open", { timeout });
         await baseExpect(toggleable).toBeVisible({ timeout });
       }
@@ -377,14 +377,14 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
     // (Verify Backdrop A can be opened/closed just fine)
     await buttonA.click();
     await expect(backdropA).toHaveAttribute(attrs["data-open"], "");
-    await expect(popoverA).toHaveElevatedZIndex({ timeout: 0 });
-    await expect(buttonA).toHaveElevatedZIndex({ timeout: 0 });
+    await expect(popoverA).toHaveElevatedZIndex({ timeout: strictTimeout });
+    await expect(buttonA).toHaveElevatedZIndex({ timeout: strictTimeout });
     await expect(backdropA).toHaveBackdropStateStyles("open");
 
     await page.keyboard.press("Escape");
     await expect(backdropA).not.toHaveAttribute(attrs["data-open"]);
-    await expect(popoverA).not.toHaveElevatedZIndex({ timeout: 0 });
-    await expect(buttonA).not.toHaveElevatedZIndex({ timeout: 0 });
+    await expect(popoverA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+    await expect(buttonA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
     await expect(backdropA).toHaveBackdropStateStyles("closed");
 
     // Mounting another backdrop to the SAME ROOT doesn't change the event listener count
@@ -406,14 +406,14 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
     // (Verify Backdrop B can still be opened/closed just fine AFTER Backdrop A's removal)
     await buttonB.click();
     await expect(backdropB).toHaveAttribute(attrs["data-open"], "");
-    await expect(popoverB).toHaveElevatedZIndex({ timeout: 0 });
-    await expect(buttonB).toHaveElevatedZIndex({ timeout: 0 });
+    await expect(popoverB).toHaveElevatedZIndex({ timeout: strictTimeout });
+    await expect(buttonB).toHaveElevatedZIndex({ timeout: strictTimeout });
     await expect(backdropB).toHaveBackdropStateStyles("open");
 
     await page.keyboard.press("Escape");
     await expect(backdropB).not.toHaveAttribute(attrs["data-open"]);
-    await expect(popoverB).not.toHaveElevatedZIndex({ timeout: 0 });
-    await expect(buttonB).not.toHaveElevatedZIndex({ timeout: 0 });
+    await expect(popoverB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+    await expect(buttonB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
     await expect(backdropB).toHaveBackdropStateStyles("closed");
 
     // But removing _all_ backdrops for a given root _will_ remove the listener
@@ -537,8 +537,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         // Open `popover` and verify `popover`/backdrop states
         await button.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-        await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-        await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
 
         // Verify backdrop styles, accounting for any animations
         if (animates === "both") {
@@ -605,8 +605,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         // Open `popover` and verify `popover`/backdrop states, waiting for any forwards animations if needed
         await button.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-        await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-        await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
         await expect(backdrop).toHaveBackdropStateStyles("open");
 
         // Now close `popover` and verify backdrop state
@@ -628,13 +628,15 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           // Wait for the shortest animation to end and verify states. (Later animations should still be active.)
           const [event] = await transitionendPromise;
           expect(event.propertyName).toBe("opacity");
-          await expect(backdrop).toHaveCSS("opacity", "0", { timeout: 0 });
-          await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-          await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+          await expect(backdrop).toHaveCSS("opacity", "0", { timeout: strictTimeout });
+          await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
 
-          await expect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)", { timeout: 0 });
-          await expect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0.5)", { timeout: 0 });
-          await expect(backdrop).toHaveCSS("background-color", /^rgba\(0, 0, 0, 0\.[0-4]\d*\)$/, { timeout: 0 });
+          await expect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)", { timeout: strictTimeout });
+          await expect(backdrop).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0.5)", { timeout: strictTimeout });
+          await expect(backdrop).toHaveCSS("background-color", /^rgba\(0, 0, 0, 0\.[0-4]\d*\)$/, {
+            timeout: strictTimeout,
+          });
           expect(await backdrop.evaluate((node) => node.getAnimations().length)).toBe(2);
         }
 
@@ -672,12 +674,12 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         // Open Toggleable A
         await buttonA.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-        await expect(buttonA).toHaveElevatedZIndex({ timeout: 0 });
-        await expect(popoverA).toHaveElevatedZIndex({ timeout: 0 });
+        await expect(buttonA).toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(popoverA).toHaveElevatedZIndex({ timeout: strictTimeout });
         await expect(backdrop).toHaveBackdropStateStyles("open");
 
-        await expect(popoverB).not.toHaveElevatedZIndex({ timeout: 0 });
-        await expect(buttonB).not.toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popoverB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(buttonB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
 
         // Close Toggleable A
         await page.keyboard.press("Escape");
@@ -692,12 +694,12 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         // Open Toggleable B
         await buttonB.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-        await expect(buttonB).toHaveElevatedZIndex({ timeout: 0 });
-        await expect(popoverB).toHaveElevatedZIndex({ timeout: 0 });
+        await expect(buttonB).toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(popoverB).toHaveElevatedZIndex({ timeout: strictTimeout });
         await expect(backdrop).toHaveBackdropStateStyles("open");
 
-        await expect(popoverA).not.toHaveElevatedZIndex({ timeout: 0 });
-        await expect(buttonA).not.toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popoverA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(buttonA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
 
         // Close Toggleable B
         await page.keyboard.press("Escape");
@@ -739,51 +741,51 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         await it.step("Opening Popover B While Popover A is OPEN", async () => {
           // Open Toggleable A
           await buttonA.click();
-          await expect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout: 0 });
-          await expect(buttonA).toHaveElevatedZIndex({ timeout: 0 });
-          await expect(popoverA).toHaveElevatedZIndex({ timeout: 0 });
+          await expect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout: strictTimeout });
+          await expect(buttonA).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(popoverA).toHaveElevatedZIndex({ timeout: strictTimeout });
           await expect(backdrop).toHaveBackdropStateStyles("open");
 
-          await expect(popoverB).not.toHaveElevatedZIndex({ timeout: 0 });
-          await expect(buttonB).not.toHaveElevatedZIndex({ timeout: 0 });
+          await expect(popoverB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(buttonB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
 
           // Force Toggleable B open while A is still open
           await popoverB.evaluate((node: HTMLElement) => node.showPopover());
-          await expect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout: 0 });
-          await expect(backdrop).toHaveBackdropStateStyles("open", { timeout: 0 });
-          await expect(buttonB).toHaveElevatedZIndex({ timeout: 0 });
-          await expect(popoverB).toHaveElevatedZIndex({ timeout: 0 });
-          await expect(buttonA).not.toHaveElevatedZIndex({ timeout: 0 });
-          await expect(popoverA).not.toHaveElevatedZIndex({ timeout: 0 });
+          await expect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout: strictTimeout });
+          await expect(backdrop).toHaveBackdropStateStyles("open", { timeout: strictTimeout });
+          await expect(buttonB).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(popoverB).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(buttonA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(popoverA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
         });
 
         if (animates === "both") {
           await it.step("Opening Popover A While Popover B is TRANSITIONING Closed", async () => {
             // Close Popover B
             await page.keyboard.press("Escape");
-            await expect(buttonB).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(popoverB).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(buttonA).not.toHaveElevatedZIndex({ timeout: 0 });
-            await expect(popoverA).not.toHaveElevatedZIndex({ timeout: 0 });
-            await expect(backdrop).not.toHaveAttribute(attrs["data-open"], { timeout: 0 });
+            await expect(buttonB).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(popoverB).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(buttonA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(popoverA).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(backdrop).not.toHaveAttribute(attrs["data-open"], { timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // Force Toggleable A open while B is still ANIMATING closed
             await popoverA.evaluate((node: HTMLElement) => node.showPopover());
-            await expect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout: 0 });
-            await expect(buttonA).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(popoverA).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(buttonB).not.toHaveElevatedZIndex({ timeout: 0 });
-            await expect(popoverB).not.toHaveElevatedZIndex({ timeout: 0 });
+            await expect(backdrop).toHaveAttribute(attrs["data-open"], "", { timeout: strictTimeout });
+            await expect(buttonA).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(popoverA).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(buttonB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(popoverB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
 
             // NOTE: This assertion MUST come AFTER the `z-index` assertions above to ensure that they are valid/reliable
             await expect(backdrop).toHaveBackdropStateStyles("open");
 
             // After all transitions have ended, check that the Transition Events for B didn't accidentally demote A
-            await expect(buttonA).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(popoverA).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(buttonB).not.toHaveElevatedZIndex({ timeout: 0 });
-            await expect(popoverB).not.toHaveElevatedZIndex({ timeout: 0 });
+            await expect(buttonA).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(popoverA).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(buttonB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(popoverB).not.toHaveElevatedZIndex({ timeout: strictTimeout });
           });
         }
       });
@@ -804,8 +806,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         // Open `popover` and verify `popover`/backdrop states, accounting for any animations
         await button.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-        await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-        await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(button).not.toHaveElevatedZIndex({ timeout: strictTimeout });
 
         if (animates === "both") {
           await page.waitForTimeout(defaultDurations.short / 2);
@@ -855,8 +857,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await button.press("Enter");
             const openedAt = Date.now();
             await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // 1/2 way through, close `popover`
@@ -864,16 +866,16 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await page.keyboard.press("Escape");
             const closedAt = Date.now();
             await expect(backdrop).not.toHaveAttribute(attrs["data-open"]);
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // 1/4 way through, re-open `popover`
             await waitSince(closedAt, durations.short / 4);
             await page.keyboard.press("Enter");
             await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // Wait for the final opening animation to finish
@@ -881,8 +883,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await page.waitForTimeout(100); // Give any (erroneous) `transitionend`-triggered demotions a chance to happen
 
             await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
           });
 
           await it.step("Reversing a closing animation", async () => {
@@ -890,8 +892,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await page.keyboard.press("Escape");
             const closedAt = Date.now();
             await expect(backdrop).not.toHaveAttribute(attrs["data-open"]);
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // 1/2 way through, re-open `popover`
@@ -899,16 +901,16 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await page.keyboard.press("Enter");
             const openedAt = Date.now();
             await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // 1/4 way through, re-close `popover`
             await waitSince(openedAt, durations.short / 4);
             await page.keyboard.press("Escape");
             await expect(backdrop).not.toHaveAttribute(attrs["data-open"]);
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
             // Wait for the final closing animation to finish
@@ -942,17 +944,17 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
               await button.evaluate((node, styles) => node.setAttribute("style", styles), buttonStyles);
               await popover.evaluate((node, styles) => node.setAttribute("style", styles), popoverStyles);
             } else {
-              await expect(button).not.toHaveAttribute("style", { timeout: 0 });
-              await expect(popover).not.toHaveAttribute("style", { timeout: 0 });
+              await expect(button).not.toHaveAttribute("style", { timeout: strictTimeout });
+              await expect(popover).not.toHaveAttribute("style", { timeout: strictTimeout });
             }
 
             // Open `popover` and verify `popover`/backdrop states, waiting for any forwards animations if needed
             await button.click();
             await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveAttribute("style", { timeout: 0 });
-            await expect(popover).toHaveAttribute("style", { timeout: 0 });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveAttribute("style", { timeout: strictTimeout });
+            await expect(popover).toHaveAttribute("style", { timeout: strictTimeout });
 
             await expect(button).toHaveJSProperty("style.backgroundColor", styled ? buttonColor : "");
             await expect(popover).toHaveJSProperty("style.backgroundColor", styled ? popoverColor : "");
@@ -966,10 +968,10 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             if (animates === "both") {
               await page.waitForTimeout(defaultDurations.short / 2);
               await expect(backdrop).toHaveBackdropStateStyles("in-transition");
-              await expect(button).toHaveElevatedZIndex({ timeout: 0 });
-              await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-              await expect(button).toHaveAttribute("style", { timeout: 0 });
-              await expect(popover).toHaveAttribute("style", { timeout: 0 });
+              await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
+              await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+              await expect(button).toHaveAttribute("style", { timeout: strictTimeout });
+              await expect(popover).toHaveAttribute("style", { timeout: strictTimeout });
 
               await expect(button).toHaveJSProperty("style.backgroundColor", styled ? buttonColor : "");
               await expect(popover).toHaveJSProperty("style.backgroundColor", styled ? popoverColor : "");
@@ -980,11 +982,11 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             await expect(backdrop).toHaveBackdropStateStyles("closed");
 
             if (styled) {
-              await expect(button).toHaveAttribute("style", buttonStyles, { timeout: 0 });
-              await expect(popover).toHaveAttribute("style", popoverStyles, { timeout: 0 });
+              await expect(button).toHaveAttribute("style", buttonStyles, { timeout: strictTimeout });
+              await expect(popover).toHaveAttribute("style", popoverStyles, { timeout: strictTimeout });
             } else {
-              await expect(button).not.toHaveAttribute("style", { timeout: 0 });
-              await expect(popover).not.toHaveAttribute("style", { timeout: 0 });
+              await expect(button).not.toHaveAttribute("style", { timeout: strictTimeout });
+              await expect(popover).not.toHaveAttribute("style", { timeout: strictTimeout });
             }
           });
         }
@@ -1001,20 +1003,20 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
         // Open `popover` and verify `popover`/backdrop states, waiting for any forwards animations if needed
         await button.click();
         await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-        await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-        await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
         await expect(backdrop).toHaveBackdropStateStyles("open");
 
         // Remove the backdrop from the DOM (keeping a reference to it for later assertions)
         const backdropHandle = await backdrop.elementHandle();
         await backdropHandle.evaluate((node) => node.remove());
-        await expect(backdrop).not.toBeAttached({ timeout: 0 });
+        await expect(backdrop).not.toBeAttached({ timeout: strictTimeout });
         expect(await backdropHandle.getAttribute(attrs["data-open"])).toBeNull();
 
         // Verify that the elevated elements were demoted, even though `popover` is still open
         await expect(page.locator(popoverSelector).and(page.locator(popoverOpenSelector))).toBeAttached();
-        await expect(popover).not.toHaveElevatedZIndex({ timeout: 0 });
-        await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popover).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(button).not.toHaveElevatedZIndex({ timeout: strictTimeout });
 
         // Reattach the backdrop by itself and immediately remove it again. Nothing should change or throw.
         await backdropHandle.evaluate((node) => {
@@ -1022,10 +1024,10 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           node.remove();
         });
 
-        await expect(backdrop).not.toBeAttached({ timeout: 0 });
+        await expect(backdrop).not.toBeAttached({ timeout: strictTimeout });
         expect(await backdropHandle.getAttribute(attrs["data-open"])).toBeNull();
-        await expect(popover).not.toHaveElevatedZIndex({ timeout: 0 });
-        await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
+        await expect(popover).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+        await expect(button).not.toHaveElevatedZIndex({ timeout: strictTimeout });
       });
 
       if (animates === "both") {
@@ -1040,8 +1042,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           // Open `popover` and verify `popover`/backdrop states
           await button.press("Enter");
           await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-          await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-          await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+          await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
           await expect(backdrop).toHaveBackdropStateStyles("in-transition");
 
           // Cancel the animations
@@ -1051,8 +1053,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           ]);
 
           // Elements should still be promoted. (And `backdrop` should have jumped to its final state.)
-          await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-          await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+          await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
           await expect(backdrop).toHaveBackdropStateStyles("open");
 
           expect(events).toHaveLength(3);
@@ -1072,8 +1074,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
           ]);
 
           // Elements have been demoted IMMEDIATELY. (And `backdrop` has jumped to final state again.)
-          await expect(popover).not.toHaveElevatedZIndex({ timeout: 0 });
-          await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
+          await expect(popover).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(button).not.toHaveElevatedZIndex({ timeout: strictTimeout });
           await expect(backdrop).toHaveBackdropStateStyles("closed");
 
           expect(events).toHaveLength(6);
@@ -1095,18 +1097,18 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             // Open `popover`
             await button.press("Enter");
             await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
 
             // 1/2 way through, remove the backdrop from the DOM
             await page.waitForTimeout(durations.short / 2);
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
             await backdropHandle.evaluate((node) => node.remove());
 
-            await expect(backdrop).not.toBeAttached({ timeout: 0 });
+            await expect(backdrop).not.toBeAttached({ timeout: strictTimeout });
             expect(await backdropHandle.getAttribute(attrs["data-open"])).toBeNull();
-            await expect(popover).not.toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).not.toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(page.locator(popoverSelector).and(page.locator(popoverOpenSelector))).toBeAttached();
           });
 
@@ -1123,8 +1125,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             // Open `popover`, waiting for the opening animation to finish
             await button.click();
             await expect(backdrop).toHaveAttribute(attrs["data-open"], "");
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await expect(backdrop).toHaveBackdropStateStyles("open");
 
             // Close `popover`
@@ -1134,14 +1136,14 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
             // 1/2 way through, remove the backdrop from the DOM
             await page.waitForTimeout(durations.short / 2);
             await expect(backdrop).toHaveBackdropStateStyles("in-transition");
-            await expect(popover).toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
             await backdropHandle.evaluate((node) => node.remove());
 
-            await expect(backdrop).not.toBeAttached({ timeout: 0 });
+            await expect(backdrop).not.toBeAttached({ timeout: strictTimeout });
             expect(await backdropHandle.getAttribute(attrs["data-open"])).toBeNull();
-            await expect(popover).not.toHaveElevatedZIndex({ timeout: 0 });
-            await expect(button).not.toHaveElevatedZIndex({ timeout: 0 });
+            await expect(popover).not.toHaveElevatedZIndex({ timeout: strictTimeout });
+            await expect(button).not.toHaveElevatedZIndex({ timeout: strictTimeout });
           });
 
           // Wait to see if any unexpected errors surface from the interrupted animations
@@ -1967,8 +1969,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
           // Click the backdrop again before it finishes closing, then verify states
           await backdrop.click({ position: { x: 4, y: 4 } });
-          await expect(toggleable).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
-          await expect(button).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+          await expect(toggleable).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
 
           await expect(toggleable).not.toBeOpen();
           expect(events).toHaveLength(2);
@@ -1986,8 +1988,8 @@ it.describe("Pseudo Backdrop Web Component (Internal)", () => {
 
           // Press `Escape` again before the backdrop finishes closing, then verify states
           await page.keyboard.press("Escape");
-          await expect(toggleable).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
-          await expect(button).toHaveElevatedZIndex({ timeout: strictZIndexTimeout });
+          await expect(toggleable).toHaveElevatedZIndex({ timeout: strictTimeout });
+          await expect(button).toHaveElevatedZIndex({ timeout: strictTimeout });
 
           await expect(toggleable).not.toBeOpen();
           expect(events).toHaveLength(4);
