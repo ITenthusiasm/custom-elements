@@ -19,6 +19,7 @@ declare module "vue" {
   /* -------------------- Pseudo Backdrop -------------------- */
   interface PseudoBackdropHTMLAttributes extends VueGlobalHTMLAttributes {
     animates?: PseudoBackdrop["animates"];
+    autoclose?: PseudoBackdrop["autoClose"];
   }
 
   interface PseudoBackdropVueSFCType extends PseudoBackdrop {

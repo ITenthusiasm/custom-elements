@@ -9,6 +9,7 @@ declare module "preact" {
 
     interface PseudoBackdropHTMLAttributes<T extends EventTarget = PseudoBackdrop> extends HTMLAttributes<T> {
       animates?: Signalish<PseudoBackdrop["animates"] | undefined>;
+      autoclose?: Signalish<PseudoBackdrop["autoClose"] | undefined>;
     }
   }
 }

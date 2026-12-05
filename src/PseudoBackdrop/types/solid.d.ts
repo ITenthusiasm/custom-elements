@@ -8,6 +8,11 @@ declare module "solid-js" {
 
     interface PseudoBackdropHTMLAttributes<T> extends HTMLAttributes<T> {
       animates?: PseudoBackdrop["animates"];
+      autoclose?: PseudoBackdrop["autoClose"];
+    }
+
+    interface ExplicitBoolAttributes {
+      autoclose?: boolean;
     }
   }
 }

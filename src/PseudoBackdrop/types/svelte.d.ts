@@ -7,5 +7,6 @@ declare module "svelte/elements" {
 
   interface HTMLPseudoBackdropAttributes extends HTMLAttributes<PseudoBackdrop> {
     animates?: PseudoBackdrop["animates"] | null;
+    autoclose?: PseudoBackdrop["autoClose"] | null;
   }
 }

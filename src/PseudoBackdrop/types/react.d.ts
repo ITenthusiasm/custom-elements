@@ -10,5 +10,6 @@ declare module "react" {
 
   interface PseudoBackdropHTMLAttributes<T> extends HTMLAttributes<T> {
     animates?: PseudoBackdrop["animates"];
+    autoclose?: PseudoBackdrop["autoClose"];
   }
 }
