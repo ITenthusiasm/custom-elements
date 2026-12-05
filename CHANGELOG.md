@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+
+### Features
+
+- Support auto-closure for the `PseudoBackdrop` Web Component: `PseudoBackdrop`s will now attempt to close themselves automatically when clicked (or when `Escape` is pressed) if they have the `autoclose` attribute. ([1babf37](https://github.com/ITenthusiasm/custom-elements/commit/1babf37d869f7690e6e5c343705bc833e3e1f492))
+  - **NOTE**: This feature works without any additional setup if the backdrop is associated with a non-modal `<dialog>`. (`popover`s which are associated with a `PseudoBackdrop` already support light dismissal without `autoclose` if they are non-manual.) If the backdrop is associated with a Custom Disclosure Widget that relies on JavaScript to dispatch `toggle` events, then additional setup is required because the backdrop cannot predict what will trigger the visibility-toggling behavior.
+  - For these custom widgets, you must listen for the _closing_ `toggle` event that the backdrop fires on the widget when it is clicked (or when `Escape` is pressed). When you detect this closing `toggle` event, you should run the logic needed to hide the widget from view (e.g., setting `aria-expanded="false"` on the controlling `<button>`). The event will be dispatched on the element which references the backdrop via `data-backdrop`. (See [documentation](./src/PseudoBackdrop/README.md) for more details.)
+
 ## 1.2.1
 
 ### Changes
